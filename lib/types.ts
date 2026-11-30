@@ -19,6 +19,7 @@ export type TimeSlotRow = {
   end_time: string;
   sort_order: number;
   is_selectable: boolean;
+  is_required: boolean;
   is_active: boolean;
 };
 

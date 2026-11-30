@@ -56,12 +56,15 @@ CLOUD_RUN_XLS_EXPORT_KEY=可选，启用 Cloud Run 共享密钥后填写
 - 更新已有数据库的“时段与排班规则”保存功能时，在 Supabase SQL Editor 执行 `supabase/save_week_slot_rules_migration.sql`；此脚本只新增函数，不清理现有数据。
 - 确保“自动补全排班”仍按默认时段补全时，在 Supabase SQL Editor 执行 `supabase/complete_week_schedules_default_slots_migration.sql`；此脚本只替换函数，不清理现有数据。
 - 为避免“套用未开启时段”后自动补入多余时段，随后执行 `supabase/complete_week_schedules_count_admin_slots_migration.sql`；此脚本只替换自动补全函数，不清理现有数据。
+- 启用“必选时段”功能时，最后执行 `supabase/required_slots_migration.sql`；此脚本保留已有数据，现有时段的“必选”默认关闭。前端更新前先执行该脚本，之后不要再执行上述旧版排班迁移。
 
 ## 5. 当前 MVP 约束
 
 - 暂未接入正式登录，员工通过输入姓名操作
 - 默认规则为工作日 5 人、周末 2 人，管理员可逐天覆盖
 - 每位员工每周仅允许 1 个休息日
+- 管理端可为已启用的可选时段开启“必选”；骑手端自动选中且不可取消，必选时段计入每天要求的总数量，排休日无需出勤。
+- 保存必选规则不修改已有排班；自动补全保留已排满的历史日期，对缺少时段的日期优先补入必选时段，再用默认时段补足。如果已有选择加上必选时段会超出每天数量，会提示管理员先调整该日排班。
 - 随机排休由员工确认后不可改为指定排休
 
 ## 6. 部署

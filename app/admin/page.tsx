@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey } from "@/lib/date";
 import { supabase } from "@/lib/supabase";
+import { buildSlotSelection } from "@/lib/slot-rules";
 import ImportWeekDialog from "./ImportWeekDialog";
 import ContractEndEntry from "./ContractEndEntry";
 import type {
@@ -189,13 +190,8 @@ export default function AdminPage() {
     return map;
   }, [slots]);
 
-  const selectableSlots = useMemo(() => slots.filter((s) => s.is_selectable).sort((a, b) => a.sort_order - b.sort_order), [slots]);
   const applicableSlots = useMemo(() => slots.filter((s) => s.is_active).sort((a, b) => a.sort_order - b.sort_order), [slots]);
   const activeSlotIds = useMemo(() => new Set(applicableSlots.map((slot) => slot.id)), [applicableSlots]);
-  const selectableActiveSlotIds = useMemo(
-    () => new Set(selectableSlots.filter((slot) => slot.is_active).map((slot) => slot.id)),
-    [selectableSlots],
-  );
 
   const namesWithShifts = useMemo(() => new Set(schedules.map((s) => s.rider_id)), [schedules]);
 
@@ -335,13 +331,9 @@ export default function AdminPage() {
 
   const defaultAutoFillSlotNames = useMemo(() => {
     if (!activeWeek) return [];
-    const defaultSlotIds = new Set(activeWeek.default_slot_ids ?? []);
-    const requiredSlots = activeWeek.required_slots ?? 0;
-    return selectableSlots
-      .filter((slot) => slot.is_active && defaultSlotIds.has(slot.id))
-      .slice(0, requiredSlots)
-      .map((slot) => slot.name);
-  }, [activeWeek, selectableSlots]);
+    return buildSlotSelection(slots, activeWeek.required_slots ?? 0, [], activeWeek.default_slot_ids ?? [])
+      .map((id) => slotMap[id]?.name).filter(Boolean);
+  }, [activeWeek, slots, slotMap]);
 
   const restCounts = useMemo(() => {
     const counts: Record<string, { used: number; limit: number }> = {};
@@ -641,9 +633,9 @@ export default function AdminPage() {
       setMessage("当前排班已完成，没有缺失了");
       return;
     }
-    const validDefaults = (activeWeek.default_slot_ids ?? []).filter((slotId) => selectableActiveSlotIds.has(slotId));
-    if ((activeWeek.required_slots ?? 0) > validDefaults.length) {
-      setMessage("默认时段不足，请先到“编辑配置”中设置足够的默认时段");
+    const autoFillSlots = buildSlotSelection(slots, activeWeek.required_slots ?? 0, [], activeWeek.default_slot_ids ?? []);
+    if ((activeWeek.required_slots ?? 0) > autoFillSlots.length) {
+      setMessage("必选和默认时段不足，请先到“编辑配置”中完善时段配置");
       return;
     }
     setShowCompleteConfirm(true);
@@ -1805,7 +1797,7 @@ export default function AdminPage() {
               系统会保留已提交的出勤时段和排休信息，并按当前配置完成剩余排班。
             </p>
             <p className="complete-confirm-copy">
-              默认补全时段：{defaultAutoFillSlotNames.length > 0 ? defaultAutoFillSlotNames.join("、") : "未配置"}
+              补全时段（必选优先）：{defaultAutoFillSlotNames.length > 0 ? defaultAutoFillSlotNames.join("、") : "未配置"}
             </p>
             <p className="complete-confirm-copy">
               默认排休人数：{pendingRestRiderCount} 人 · 可排名额：{availableRestSlotCount} 人

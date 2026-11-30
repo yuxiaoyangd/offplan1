@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { buildDaysFromRange, formatWeekRange } from "@/lib/date";
 import { supabase } from "@/lib/supabase";
+import { buildSlotSelection } from "@/lib/slot-rules";
 import type { RiderRow, RiderScheduleRow, ScheduleWeekRow, TimeSlotRow } from "@/lib/types";
 
 const STORAGE_KEY = "offplan.employeeInfo";
@@ -150,6 +151,12 @@ export default function WeekSchedulePage() {
     [allSlots],
   );
   const requiredSlots = week?.required_slots ?? 1;
+  const mandatorySlotIds = useMemo(
+    () => selectableSlots.filter((slot) => slot.is_required).map((slot) => slot.id),
+    [selectableSlots],
+  );
+  const hasValidSlotSelection = uniformSlotIds.length === requiredSlots
+    && mandatorySlotIds.every((id) => uniformSlotIds.includes(id));
   const weekDays = useMemo(
     () => week ? buildDaysFromRange(week.start_date, week.end_date) : [],
     [week],
@@ -299,10 +306,8 @@ export default function WeekSchedulePage() {
         .filter((entry) => entry.work_date === firstWorkDate && entry.slot_id && entry.is_selected && selectableIds.has(entry.slot_id))
         .map((entry) => entry.slot_id!)
       : [];
-    const defaults = (week.default_slot_ids ?? []).filter((id) => selectableIds.has(id)).slice(0, requiredSlots);
-
     setSelectedRestDate(existingRestDate);
-    setUniformSlotIds(savedSlots.length > 0 ? savedSlots : defaults);
+    setUniformSlotIds(buildSlotSelection(selectableSlots, requiredSlots, savedSlots, week.default_slot_ids ?? []));
     setDraftMode(rider.rest_preference_mode === "specified" ? "specified" : null);
     setInitializedRiderId(rider.rider_id);
   }, [
@@ -316,6 +321,16 @@ export default function WeekSchedulePage() {
     week,
     weekDays,
   ]);
+
+  // Apply rule updates to an open draft without resetting the rider's optional choices.
+  useEffect(() => {
+    setUniformSlotIds((current) => {
+      const next = buildSlotSelection(selectableSlots, requiredSlots, current);
+      return next.length === current.length && next.every((id, index) => id === current[index]) ? current : next;
+    });
+    setConfirmRandom(false);
+    setConfirmSpecified(false);
+  }, [selectableSlots, requiredSlots]);
 
   useEffect(() => {
     const mode = rider?.rest_preference_mode ?? null;
@@ -367,6 +382,24 @@ export default function WeekSchedulePage() {
     };
     const channel = supabase
       .channel(`rider-preference-${week.id}-${riderId}`)
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "schedule_weeks", filter: `id=eq.${week.id}`,
+      }, async () => {
+        const [weekRes, slotsRes] = await Promise.all([
+          supabase.from("schedule_weeks").select("*").eq("id", week.id).maybeSingle(),
+          supabase.from("time_slots").select("*").eq("week_id", week.id).order("sort_order"),
+        ]);
+        if (!weekRes.error && !slotsRes.error && weekRes.data) {
+          setWeek(weekRes.data);
+          setAllSlots(slotsRes.data ?? []);
+        }
+      })
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "time_slots", filter: `week_id=eq.${week.id}`,
+      }, async () => {
+        const { data, error } = await supabase.from("time_slots").select("*").eq("week_id", week.id).order("sort_order");
+        if (!error) setAllSlots(data ?? []);
+      })
       .on("postgres_changes", {
         event: "UPDATE",
         schema: "public",
@@ -463,22 +496,36 @@ export default function WeekSchedulePage() {
   }
 
   function toggleUniformSlot(slotId: string) {
+    if (mandatorySlotIds.includes(slotId)) {
+      setMessage("该时段为必选时段，不可取消");
+      return;
+    }
     setUniformSlotIds((current) => {
       if (current.includes(slotId)) return current.filter((id) => id !== slotId);
       if (current.length >= requiredSlots) {
-        setMessage(`请选择 ${requiredSlots} 个出勤时段`);
+        setMessage(`请选择${requiredSlots}个时段`);
         return current;
       }
       return [...current, slotId];
     });
   }
 
+  function validateSlotSelection() {
+    if (hasValidSlotSelection) return true;
+    setMessage(uniformSlotIds.length !== requiredSlots
+      ? `请选择${requiredSlots}个时段`
+      : "请选择全部必选时段");
+    return false;
+  }
+
+  function requestRandomConfirmation() {
+    if (!validateSlotSelection()) return;
+    setConfirmRandom(true);
+  }
+
   async function submitRandomPreference() {
     if (!week || !rider) return;
-    if (uniformSlotIds.length !== requiredSlots) {
-      setMessage(`请选择 ${requiredSlots} 个统一出勤时段`);
-      return;
-    }
+    if (!validateSlotSelection()) return;
     setSubmittingKey("random");
     const { data, error } = await supabase.rpc("choose_random_rest_preference", {
       p_rider_id: rider.rider_id,
@@ -498,12 +545,9 @@ export default function WeekSchedulePage() {
 
   async function submitSpecifiedSchedule() {
     if (!week || !rider) return;
+    if (!validateSlotSelection()) return;
     if (!selectedRestDate) {
       setMessage("请选择一天排休");
-      return;
-    }
-    if (uniformSlotIds.length !== requiredSlots) {
-      setMessage(`请选择 ${requiredSlots} 个统一出勤时段`);
       return;
     }
 
@@ -526,12 +570,9 @@ export default function WeekSchedulePage() {
   }
 
   function requestSpecifiedConfirmation() {
+    if (!validateSlotSelection()) return;
     if (!selectedRestDate) {
       setMessage("请选择一天排休");
-      return;
-    }
-    if (uniformSlotIds.length !== requiredSlots) {
-      setMessage(`请选择 ${requiredSlots} 个统一出勤时段`);
       return;
     }
     setConfirmSpecified(true);
@@ -577,7 +618,7 @@ export default function WeekSchedulePage() {
         <div className="confirm-overlay">
           <section className="confirm-card employee-confirm-card">
             <h3>确认选择随机排休？</h3>
-            <p className="confirm-copy">选择随机排休，将随机安排一天休息。提交后不可更改。</p>
+            <p className="confirm-copy">选择随机排休，将随机安排一天休息。</p>
             <div className="confirm-actions">
               <button className="btn-secondary" type="button" onClick={() => setConfirmRandom(false)} disabled={submittingKey === "random"}>取消</button>
               <button className="btn-primary" type="button" onClick={submitRandomPreference} disabled={submittingKey === "random"}>
@@ -607,7 +648,6 @@ export default function WeekSchedulePage() {
                 <strong>{uniformSlotIds.map((id) => slotMap[id]?.name).filter(Boolean).join("、")}</strong>
               </div>
             </div>
-            <p className="confirm-copy">提交后不可更改。</p>
             <div className="confirm-actions">
               <button className="btn-secondary" type="button" onClick={() => setConfirmSpecified(false)} disabled={submittingKey === "specified"}>取消</button>
               <button className="btn-primary" type="button" onClick={submitSpecifiedSchedule} disabled={submittingKey === "specified"}>
@@ -750,11 +790,11 @@ export default function WeekSchedulePage() {
                 <span className="section-step">1</span>
                 <h2>统一出勤时段</h2>
               </div>
-              <span className={uniformSlotIds.length === requiredSlots ? "selection-ok" : "selection-count"}>
+              <span className={hasValidSlotSelection ? "selection-ok" : "selection-count"}>
                 {uniformSlotIds.length}/{requiredSlots}
               </span>
             </div>
-            <p className="section-help">选择本周统一出勤时段。</p>
+            <p className="section-help">选择本周统一出勤时段。标注“必选”的时段已自动选中，不可取消。</p>
             <div className="uniform-slot-grid">
               {selectableSlots.map((slot) => (
                 <button
@@ -762,10 +802,12 @@ export default function WeekSchedulePage() {
                   className={`uniform-slot ${uniformSlotIds.includes(slot.id) ? "active" : ""}`}
                   type="button"
                   aria-pressed={uniformSlotIds.includes(slot.id)}
+                  aria-disabled={slot.is_required}
                   onClick={() => toggleUniformSlot(slot.id)}
                 >
                   <strong>{slot.name}</strong>
                   <span>{slot.start_time.slice(0, 5)}-{slot.end_time.slice(0, 5)}</span>
+                  {slot.is_required ? <span className="required-slot-badge">必选</span> : null}
                 </button>
               ))}
             </div>
@@ -775,8 +817,8 @@ export default function WeekSchedulePage() {
             <button
               className="btn-primary submit-preference"
               type="button"
-              onClick={() => setConfirmRandom(true)}
-              disabled={uniformSlotIds.length !== requiredSlots}
+              onClick={requestRandomConfirmation}
+              disabled={submittingKey === "random"}
             >
               确定提交
             </button>
@@ -792,11 +834,11 @@ export default function WeekSchedulePage() {
                 <span className="section-step">1</span>
                 <h2>统一出勤时段</h2>
               </div>
-              <span className={uniformSlotIds.length === requiredSlots ? "selection-ok" : "selection-count"}>
+              <span className={hasValidSlotSelection ? "selection-ok" : "selection-count"}>
                 {uniformSlotIds.length}/{requiredSlots}
               </span>
             </div>
-            <p className="section-help">所选时段将应用到除排休日外的每一天。</p>
+            <p className="section-help">所选时段将应用到除排休日外的每一天。必选时段已自动选中，不可取消。</p>
             <div className="uniform-slot-grid">
               {selectableSlots.map((slot) => (
                 <button
@@ -804,10 +846,12 @@ export default function WeekSchedulePage() {
                   className={`uniform-slot ${uniformSlotIds.includes(slot.id) ? "active" : ""}`}
                   type="button"
                   aria-pressed={uniformSlotIds.includes(slot.id)}
+                  aria-disabled={slot.is_required}
                   onClick={() => toggleUniformSlot(slot.id)}
                 >
                   <strong>{slot.name}</strong>
                   <span>{slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}</span>
+                  {slot.is_required ? <span className="required-slot-badge">必选</span> : null}
                 </button>
               ))}
             </div>
@@ -854,7 +898,7 @@ export default function WeekSchedulePage() {
               className="btn-primary submit-preference"
               type="button"
               onClick={requestSpecifiedConfirmation}
-              disabled={submittingKey === "specified" || !selectedRestDate || uniformSlotIds.length !== requiredSlots}
+              disabled={submittingKey === "specified"}
             >
               {submittingKey === "specified" ? "提交中..." : "确定提交"}
             </button>

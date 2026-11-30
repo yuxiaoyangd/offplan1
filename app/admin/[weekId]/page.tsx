@@ -22,6 +22,7 @@ type SlotRulesDraft = {
   requiredSlots: number;
   defaultSlotIds: string[];
   selectableById: Record<string, boolean>;
+  requiredById: Record<string, boolean>;
 };
 
 function makeDateDraft(week: ScheduleWeekRow): DateDraft {
@@ -39,6 +40,7 @@ function makeSlotRulesDraft(week: ScheduleWeekRow, slots: TimeSlotRow[]): SlotRu
     requiredSlots: week.required_slots ?? 1,
     defaultSlotIds: week.default_slot_ids ?? [],
     selectableById: Object.fromEntries(slots.map((slot) => [slot.id, slot.is_selectable])),
+    requiredById: Object.fromEntries(slots.map((slot) => [slot.id, slot.is_required ?? false])),
   };
 }
 
@@ -89,8 +91,11 @@ export default function WeekEditPage() {
     slotRulesDraft.requiredSlots !== (week.required_slots ?? 1) ||
     slotRulesDraft.defaultSlotIds.length !== (week.default_slot_ids ?? []).length ||
     slotRulesDraft.defaultSlotIds.some((id) => !(week.default_slot_ids ?? []).includes(id)) ||
-    slots.some((slot) => (slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) !== slot.is_selectable)
+    slots.some((slot) => (slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) !== slot.is_selectable
+      || (slotRulesDraft.requiredById[slot.id] ?? false) !== (slot.is_required ?? false))
   );
+  const selectableSlotCount = slots.filter((slot) => slotRulesDraft?.selectableById[slot.id] ?? slot.is_selectable).length;
+  const mandatorySlotCount = slots.filter((slot) => slotRulesDraft?.requiredById[slot.id] ?? slot.is_required ?? false).length;
   const hasLimitChanges = teams.some((team) => weekDays.some((day) => {
     const key = `${team.id}:${day.key}`;
     return (limits[key] ?? getDefaultLimit(day.key)) !== (savedLimits[key] ?? getDefaultLimit(day.key));
@@ -347,6 +352,7 @@ export default function WeekEditPage() {
       return {
         ...current,
         selectableById: { ...current.selectableById, [slotId]: nextSelectable },
+        requiredById: { ...current.requiredById, [slotId]: nextSelectable && !!current.requiredById[slotId] },
         defaultSlotIds: nextSelectable
           ? current.defaultSlotIds
           : current.defaultSlotIds.filter((id) => id !== slotId),
@@ -357,13 +363,22 @@ export default function WeekEditPage() {
 
   async function saveSlotRules() {
     if (!week || !slotRulesDraft || savingSection) return;
-    const { requiredSlots, defaultSlotIds, selectableById } = slotRulesDraft;
+    const { requiredSlots, defaultSlotIds, selectableById, requiredById } = slotRulesDraft;
     if (!Number.isInteger(requiredSlots) || requiredSlots < 0 || requiredSlots > 10) {
       setMessage("必选时段数需在 0 到 10 之间");
       return;
     }
     if (defaultSlotIds.length > requiredSlots) {
       setMessage(`默认时段最多选择 ${requiredSlots} 个`);
+      return;
+    }
+    const mandatorySlots = slots.filter((slot) => requiredById[slot.id]);
+    if (mandatorySlots.length > requiredSlots) {
+      setMessage(`必选时段共 ${mandatorySlots.length} 个，不能超过每天要求的 ${requiredSlots} 个`);
+      return;
+    }
+    if (mandatorySlots.some((slot) => !slot.is_active || !selectableById[slot.id])) {
+      setMessage("必选时段必须是已启用的可选时段");
       return;
     }
     setMessage(null);
@@ -375,6 +390,7 @@ export default function WeekEditPage() {
         p_default_slot_ids: defaultSlotIds,
         p_slot_ids: slots.map((slot) => slot.id),
         p_selectable_flags: slots.map((slot) => selectableById[slot.id] ?? slot.is_selectable),
+        p_required_flags: slots.map((slot) => requiredById[slot.id] ?? false),
       });
       if (error || data?.success === false) {
         setMessage(error?.message ?? data?.message ?? "保存排班规则失败");
@@ -399,6 +415,26 @@ export default function WeekEditPage() {
     const nextIds = isSelected ? currentIds.filter((id) => id !== slotId) : [...currentIds, slotId];
     setSlotRulesDraft({ ...slotRulesDraft, defaultSlotIds: nextIds });
     setSlotRulesDirty(true);
+  }
+
+  function toggleSlotRequired(slotId: string) {
+    setSlotRulesDraft((current) => {
+      if (!current || !current.selectableById[slotId]) return current;
+      return { ...current, requiredById: { ...current.requiredById, [slotId]: !current.requiredById[slotId] } };
+    });
+    setSlotRulesDirty(true);
+  }
+
+  function resetSlotSelections() {
+    if (!slotRulesDraft || savingSection !== null) return;
+    setSlotRulesDraft((current) => current ? {
+      ...current,
+      selectableById: Object.fromEntries(slots.map((slot) => [slot.id, false])),
+      requiredById: Object.fromEntries(slots.map((slot) => [slot.id, false])),
+      defaultSlotIds: [],
+    } : current);
+    setSlotRulesDirty(true);
+    setMessage("已重置时段选择");
   }
 
   function fillRestQuotas() {
@@ -531,7 +567,12 @@ export default function WeekEditPage() {
           <div className="section-header">
             <div>
               <h2>时段与排班规则</h2>
-              <p>统一管理可选时段、每天必选数量和默认时段</p>
+              <p>
+                必选时段会在骑手端自动选中且不可取消，计入每天要求的时段数量。
+                <span className="slot-selection-summary" role="status">
+                  当前可选 <strong>{selectableSlotCount}</strong> 个时段，必选 <strong>{mandatorySlotCount}</strong> 个时段
+                </span>
+              </p>
             </div>
             <button className={`btn-primary btn-sm config-save-button ${!hasSlotRulesChanges ? "config-save-idle" : ""}`} type="button"
               onClick={() => { if (hasSlotRulesChanges) void saveSlotRules(); else setMessage("暂无改动"); }} disabled={savingSection !== null}>
@@ -539,16 +580,22 @@ export default function WeekEditPage() {
             </button>
           </div>
           <div className="slot-policy-bar">
-            <label className="required-slot-control">
-              <span>每人每天必须选</span>
-              <input className="clean-input" type="number" min={0} max={10} value={slotRulesDraft.requiredSlots} disabled={savingSection !== null}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setSlotRulesDraft((current) => current ? { ...current, requiredSlots: value === "" ? 0 : Number(value) } : null);
-                  setSlotRulesDirty(true);
-                }} />
-              <span>个时段</span>
-            </label>
+            <div className="slot-policy-controls">
+              <label className="required-slot-control">
+                <span>每人每天必须选</span>
+                <input className="clean-input" type="number" min={0} max={10} value={slotRulesDraft.requiredSlots} disabled={savingSection !== null}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setSlotRulesDraft((current) => current ? { ...current, requiredSlots: value === "" ? 0 : Number(value) } : null);
+                    setSlotRulesDirty(true);
+                  }} />
+                <span>个时段</span>
+              </label>
+              <button className="btn-ghost btn-sm slot-selection-reset" type="button"
+                onClick={resetSlotSelections} disabled={savingSection !== null || slots.length === 0}>
+                重置所选
+              </button>
+            </div>
             <div className="default-slot-status">
               <span>默认时段</span>
               <strong>{slotRulesDraft.defaultSlotIds.length}/{slotRulesDraft.requiredSlots}</strong>
@@ -557,24 +604,48 @@ export default function WeekEditPage() {
           {slots.length > 0 ? (
             <div className="slot-config-grid">
               {slots.map((slot) => (
-              <div className={`slot-config-item ${slotRulesDraft.defaultSlotIds.includes(slot.id) ? "default-active" : ""}`} key={slot.id}>
+              <div className={`slot-config-item ${!(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) ? "is-unselectable" : ""}`} key={slot.id}>
+                <button
+                  className="slot-config-card-toggle"
+                  type="button"
+                  aria-label={`${slot.name}，切换可选`}
+                  aria-pressed={slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable}
+                  disabled={savingSection !== null}
+                  onClick={() => toggleSlotSelectable(slot.id)}
+                />
                 <div className="slot-config-copy">
                   <strong>{slot.name}</strong>
                   <span>{slot.start_time.slice(0, 5)}-{slot.end_time.slice(0, 5)}</span>
                 </div>
                 <div className="slot-config-actions">
-                  <label className="switch-label">
-                    <input type="checkbox" checked={slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable}
-                      disabled={savingSection !== null} onChange={() => toggleSlotSelectable(slot.id)} />
-                    可选
-                  </label>
                   <button
-                    className={`default-slot-toggle ${slotRulesDraft.defaultSlotIds.includes(slot.id) ? "active" : ""}`}
+                    className={`slot-policy-toggle ${(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) ? "active" : ""}`}
                     type="button"
+                    aria-pressed={slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable}
+                    disabled={savingSection !== null}
+                    onClick={() => toggleSlotSelectable(slot.id)}
+                  >
+                    可选
+                  </button>
+                  <button
+                    className={`slot-policy-toggle ${slotRulesDraft.requiredById[slot.id] ? "active" : ""}`}
+                    type="button"
+                    aria-pressed={slotRulesDraft.requiredById[slot.id] ?? false}
+                    disabled={savingSection !== null || !slot.is_active || !(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable)}
+                    onClick={() => toggleSlotRequired(slot.id)}
+                  >
+                    必选
+                  </button>
+                  <button
+                    className={`slot-policy-toggle default-slot-toggle ${slotRulesDraft.defaultSlotIds.includes(slot.id) ? "active" : ""}`}
+                    type="button"
+                    aria-label={slotRulesDraft.defaultSlotIds.includes(slot.id) ? "取消默认" : "设为默认"}
+                    aria-pressed={slotRulesDraft.defaultSlotIds.includes(slot.id)}
                     disabled={savingSection !== null || !(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable)}
                     onClick={() => toggleDefaultSlot(slot.id)}
                   >
-                    {slotRulesDraft.defaultSlotIds.includes(slot.id) ? "取消默认" : "设为默认"}
+                    <span>{slotRulesDraft.defaultSlotIds.includes(slot.id) ? "取消" : "设为"}</span>
+                    <span>默认</span>
                   </button>
                 </div>
               </div>

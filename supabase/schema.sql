@@ -74,9 +74,11 @@ create table public.time_slots (
   end_time time not null,
   sort_order integer not null default 0,
   is_selectable boolean not null default true,
+  is_required boolean not null default false,
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint time_slots_required_selectable check (not is_required or (is_selectable and is_active))
 );
 
 -- 骑手表
@@ -754,7 +756,8 @@ begin
     'startTime', ts.start_time,
     'endTime', ts.end_time,
     'sortOrder', ts.sort_order,
-    'isSelectable', ts.is_selectable
+    'isSelectable', ts.is_selectable,
+    'isRequired', ts.is_required
   ) order by ts.sort_order)
   into v_result
   from public.time_slots ts
@@ -771,7 +774,8 @@ declare
   v_new boolean;
 begin
   update public.time_slots
-  set is_selectable = not is_selectable
+  set is_selectable = not is_selectable,
+      is_required = case when is_selectable then false else is_required end
   where id = p_slot_id
   returning is_selectable into v_new;
   return jsonb_build_object('success', true, 'isSelectable', v_new);
@@ -783,6 +787,16 @@ create or replace function public.set_week_required_slots(p_week_id uuid, p_requ
 returns jsonb language plpgsql
 as $$
 begin
+  perform 1 from public.schedule_weeks where id = p_week_id for update;
+  if not found then
+    return jsonb_build_object('success', false, 'message', '排班周不存在');
+  end if;
+  if p_required_slots is null or p_required_slots < 0 or p_required_slots > 10 then
+    return jsonb_build_object('success', false, 'message', '必选时段数需在 0 到 10 之间');
+  end if;
+  if (select count(*) from public.time_slots where week_id = p_week_id and is_required) > p_required_slots then
+    return jsonb_build_object('success', false, 'message', '必选时段数量不能超过每天要求的时段数量');
+  end if;
   update public.schedule_weeks set required_slots = p_required_slots where id = p_week_id;
   return jsonb_build_object('success', true);
 end;
@@ -798,13 +812,15 @@ begin
 end;
 $$;
 
--- 管理员一次保存时段可选状态、必选数量和默认时段
+-- 管理员一次保存时段可选状态、必选状态、每天数量和默认时段
+drop function if exists public.save_week_slot_rules(uuid, int, uuid[], uuid[], boolean[]);
 create or replace function public.save_week_slot_rules(
   p_week_id uuid,
   p_required_slots int,
   p_default_slot_ids uuid[],
   p_slot_ids uuid[],
-  p_selectable_flags boolean[]
+  p_selectable_flags boolean[],
+  p_required_flags boolean[] default null
 )
 returns jsonb language plpgsql
 as $$
@@ -812,6 +828,7 @@ declare
   v_slot_count int;
   v_requested_count int;
   v_default_count int;
+  v_required_flags boolean[];
 begin
   perform 1 from public.schedule_weeks where id = p_week_id for update;
   if not found then
@@ -844,6 +861,29 @@ begin
     return jsonb_build_object('success', false, 'message', '时段配置已变化，请刷新后重试');
   end if;
 
+  -- Older clients may omit the new flags; retain mandatory settings on enabled slots.
+  v_required_flags := coalesce(p_required_flags, array(
+    select ts.is_required and desired.is_selectable
+    from unnest(p_slot_ids, p_selectable_flags) with ordinality as desired(slot_id, is_selectable, ordinality)
+    join public.time_slots ts on ts.id = desired.slot_id and ts.week_id = p_week_id
+    order by desired.ordinality
+  ));
+  if coalesce(array_length(v_required_flags, 1), 0) <> v_requested_count
+    or array_position(v_required_flags, null) is not null then
+    return jsonb_build_object('success', false, 'message', '必选时段数据不完整');
+  end if;
+  if (select count(*) from unnest(v_required_flags) as flags(is_required) where is_required) > p_required_slots then
+    return jsonb_build_object('success', false, 'message', '必选时段数量不能超过每天要求的时段数量');
+  end if;
+  if exists (
+    select 1
+    from unnest(p_slot_ids, p_selectable_flags, v_required_flags) as desired(slot_id, is_selectable, is_required)
+    join public.time_slots ts on ts.id = desired.slot_id
+    where desired.is_required and (not desired.is_selectable or not ts.is_active)
+  ) then
+    return jsonb_build_object('success', false, 'message', '必选时段必须是已启用的可选时段');
+  end if;
+
   v_default_count := coalesce(array_length(p_default_slot_ids, 1), 0);
   if v_default_count > p_required_slots
     or (select count(distinct slot_id) from unnest(coalesce(p_default_slot_ids, array[]::uuid[])) as defaults(slot_id)) <> v_default_count
@@ -858,10 +898,12 @@ begin
   end if;
 
   update public.time_slots ts
-  set is_selectable = desired.is_selectable
-  from unnest(p_slot_ids, p_selectable_flags) as desired(slot_id, is_selectable)
-  where ts.id = desired.slot_id and ts.week_id = p_week_id
-    and ts.is_selectable is distinct from desired.is_selectable;
+  set is_selectable = desired.is_selectable,
+      is_required = desired.is_required
+  from unnest(p_slot_ids, p_selectable_flags, v_required_flags) as desired(slot_id, is_selectable, is_required)
+  where ts.week_id = p_week_id and ts.id = desired.slot_id
+    and (ts.is_selectable is distinct from desired.is_selectable
+      or ts.is_required is distinct from desired.is_required);
 
   update public.schedule_weeks
   set required_slots = p_required_slots,
@@ -885,11 +927,19 @@ as $$
 declare
   v_new_slot_selectable boolean;
 begin
+  perform 1 from public.schedule_weeks where id = p_week_id for share;
+  if exists (
+    select 1 from public.time_slots
+    where id = p_old_slot_id and week_id = p_week_id and is_required
+      and p_old_slot_id is distinct from p_new_slot_id
+  ) then
+    return jsonb_build_object('success', false, 'message', '该时段为必选时段，不可取消');
+  end if;
   -- 检查新时段是否可选
   select is_selectable into v_new_slot_selectable
-  from public.time_slots where id = p_new_slot_id;
+  from public.time_slots where id = p_new_slot_id and week_id = p_week_id and is_active;
 
-  if not v_new_slot_selectable then
+  if not found or not v_new_slot_selectable then
     return jsonb_build_object('success', false, 'message', '该时段不可选');
   end if;
 
@@ -1101,6 +1151,7 @@ returns jsonb language plpgsql
 as $$
 declare
   v_defaults uuid[];
+  v_mandatory uuid[];
   v_valid_defaults uuid[];
   v_required_slots integer;
   v_start date;
@@ -1126,15 +1177,20 @@ begin
     return jsonb_build_object('success', false, 'message', '排班周不存在');
   end if;
 
-  if v_required_slots > 0 and coalesce(array_length(v_defaults, 1), 0) = 0 then
-    return jsonb_build_object('success', false, 'message', '当前周未配置默认时段，请先到编辑配置中设置');
+  select coalesce(array_agg(id order by sort_order, id), array[]::uuid[])
+  into v_mandatory
+  from public.time_slots
+  where week_id = p_week_id and is_active and is_selectable and is_required;
+
+  if cardinality(v_mandatory) > v_required_slots then
+    return jsonb_build_object('success', false, 'message', '必选时段数量超过每天要求的时段数量，请先调整配置');
   end if;
 
   select array_agg(valid_default.id order by valid_default.first_ordinal)
   into v_valid_defaults
   from (
     select ts.id, min(defaults.ordinality) as first_ordinal
-    from unnest(coalesce(v_defaults, array[]::uuid[])) with ordinality as defaults(slot_id, ordinality)
+    from unnest(v_mandatory || coalesce(v_defaults, array[]::uuid[])) with ordinality as defaults(slot_id, ordinality)
     join public.time_slots ts
       on ts.id = defaults.slot_id
      and ts.week_id = p_week_id
@@ -1146,8 +1202,37 @@ begin
   if coalesce(array_length(v_valid_defaults, 1), 0) < v_required_slots then
     return jsonb_build_object(
       'success', false,
-      'message', '有效默认时段少于每天规定数量，请先完善默认时段配置'
+      'message', '有效必选和默认时段不足，请先完善时段配置'
     );
+  end if;
+
+  -- Preserve existing selections. A partially filled day must have room for all missing mandatory slots.
+  -- Fully filled historical days remain unchanged; saving rules never rewrites submitted schedules.
+  select r.name, selected.work_date into v_rider
+  from (
+    select rs.rider_id, rs.work_date, array_agg(rs.slot_id) as slot_ids, count(*) as selected_count
+    from public.rider_schedules rs
+    join public.time_slots ts on ts.id = rs.slot_id and ts.week_id = p_week_id and ts.is_active
+    where rs.week_id = p_week_id and rs.is_selected is true
+      and rs.work_date between v_start and v_end
+    group by rs.rider_id, rs.work_date
+  ) selected
+  join public.riders r on r.week_id = p_week_id and r.rider_id = selected.rider_id and r.is_active
+  where selected.selected_count < v_required_slots
+    and selected.selected_count + (
+      select count(*) from unnest(v_mandatory) as mandatory(slot_id)
+      where not (mandatory.slot_id = any(selected.slot_ids))
+    ) > v_required_slots
+    and not exists (
+      select 1 from public.rider_schedules rest
+      where rest.week_id = p_week_id and rest.rider_id = selected.rider_id
+        and rest.work_date = selected.work_date and rest.slot_id is null
+    )
+  order by selected.work_date, r.rider_id
+  limit 1;
+  if found then
+    return jsonb_build_object('success', false, 'message',
+      v_rider.name || ' 在 ' || v_rider.work_date::text || ' 的已有时段与必选时段合计超过每日数量，请先调整该日排班');
   end if;
 
   -- 先确保每个小队每天都有独立名额行，后续按剩余名额最多的日期分配。
@@ -1218,7 +1303,7 @@ begin
     v_rest_assigned := v_rest_assigned + 1;
   end loop;
 
-  -- 再补时段：管理端套用的有效时段也算已有出勤，只从默认时段中补足缺额。
+  -- 再补时段：管理端套用的有效时段也算已有出勤，必选时段优先，再用默认时段补足缺额。
   for v_rider in
     select r.rider_id
     from public.riders r
@@ -1406,24 +1491,30 @@ as $$
 declare
   v_current boolean;
   v_slot_selectable boolean;
+  v_slot_required boolean;
   v_required_slots int;
   v_current_selected_count int;
 begin
-  -- 检查时段是否可选
-  select is_selectable into v_slot_selectable
-  from public.time_slots where id = p_slot_id;
-
-  if not v_slot_selectable then
+  select required_slots into v_required_slots
+  from public.schedule_weeks where id = p_week_id for share;
+  if not found then
+    return jsonb_build_object('success', false, 'message', '排班周不存在');
+  end if;
+  perform 1 from public.riders where week_id = p_week_id and rider_id = p_rider_id for update;
+  if not found then
+    return jsonb_build_object('success', false, 'message', '骑手不在当前排班周');
+  end if;
+  select is_selectable, is_required into v_slot_selectable, v_slot_required
+  from public.time_slots where id = p_slot_id and week_id = p_week_id and is_active;
+  if not found or not v_slot_selectable then
     return jsonb_build_object('success', false, 'message', '该时段不可选');
   end if;
-
-  -- 获取该周必须选时段数
-  select required_slots into v_required_slots
-  from public.schedule_weeks where id = p_week_id;
-
-  -- 如果当天有排休记录，先删除
-  delete from public.rider_schedules
-  where week_id = p_week_id and rider_id = p_rider_id and work_date = p_work_date and slot_id is null;
+  if not exists (
+    select 1 from public.schedule_weeks
+    where id = p_week_id and p_work_date between start_date and end_date
+  ) then
+    return jsonb_build_object('success', false, 'message', '日期不在当前排班周');
+  end if;
 
   -- 获取当前状态
   select is_selected into v_current
@@ -1431,6 +1522,9 @@ begin
   where week_id = p_week_id and rider_id = p_rider_id and work_date = p_work_date and slot_id = p_slot_id;
 
   if v_current is true then
+    if v_slot_required then
+      return jsonb_build_object('success', false, 'message', '该时段为必选时段，不可取消');
+    end if;
     -- 取消选择
     delete from public.rider_schedules
     where week_id = p_week_id and rider_id = p_rider_id and work_date = p_work_date and slot_id = p_slot_id;
@@ -1446,6 +1540,10 @@ begin
         return jsonb_build_object('success', false, 'message', '每天只能选择 ' || v_required_slots || ' 个时段');
       end if;
     end if;
+
+    -- Only clear rest after all validation succeeds.
+    delete from public.rider_schedules
+    where week_id = p_week_id and rider_id = p_rider_id and work_date = p_work_date and slot_id is null;
 
     -- 选择
     insert into public.rider_schedules (rider_id, week_id, work_date, slot_id, is_selected)
@@ -1547,6 +1645,9 @@ declare
   v_day date;
   v_slot_id uuid;
 begin
+  -- Serialize rule changes with submissions before locking the rider.
+  perform 1 from public.schedule_weeks where id = p_week_id for share;
+
   select r.rest_preference_mode, sw.required_slots, sw.start_date, sw.end_date
   into v_mode, v_required_slots, v_week_start, v_week_end
   from public.riders r
@@ -1579,6 +1680,14 @@ begin
 
   if v_valid_slot_count <> v_required_slots then
     return jsonb_build_object('success', false, 'message', '出勤时段无效或存在重复');
+  end if;
+
+  if exists (
+    select 1 from public.time_slots ts
+    where ts.week_id = p_week_id and ts.is_active and ts.is_selectable and ts.is_required
+      and not (ts.id = any(coalesce(p_slot_ids, array[]::uuid[])))
+  ) then
+    return jsonb_build_object('success', false, 'message', '必须包含全部必选时段，请刷新后重新选择');
   end if;
 
   -- 随机的是休息日期，出勤时段仍然先统一写入整周。
@@ -1625,6 +1734,9 @@ declare
   v_slot_id uuid;
   v_valid_slot_count integer;
 begin
+  -- Serialize rule changes with submissions before locking the rider.
+  perform 1 from public.schedule_weeks where id = p_week_id for share;
+
   select r.team_id, r.rest_preference_mode, sw.required_slots, sw.start_date, sw.end_date
   into v_team_id, v_mode, v_required_slots, v_week_start, v_week_end
   from public.riders r
@@ -1657,6 +1769,14 @@ begin
 
   if v_valid_slot_count <> v_required_slots then
     return jsonb_build_object('success', false, 'message', '出勤时段无效或存在重复');
+  end if;
+
+  if exists (
+    select 1 from public.time_slots ts
+    where ts.week_id = p_week_id and ts.is_active and ts.is_selectable and ts.is_required
+      and not (ts.id = any(coalesce(p_slot_ids, array[]::uuid[])))
+  ) then
+    return jsonb_build_object('success', false, 'message', '必须包含全部必选时段，请刷新后重新选择');
   end if;
 
   select max_slots into v_limit
@@ -1825,8 +1945,16 @@ create or replace function public.clone_week_slots(
 returns void language plpgsql
 as $$
 begin
-  insert into public.time_slots (week_id, name, start_time, end_time, sort_order, is_selectable, is_active)
-  select p_target_week_id, name, start_time, end_time, sort_order, is_selectable, is_active
+  -- A new week's initial daily count must accommodate the copied mandatory slots.
+  perform 1 from public.schedule_weeks where id = p_target_week_id for update;
+  update public.schedule_weeks
+  set required_slots = greatest(required_slots, (
+    select count(*)::int from public.time_slots where week_id = p_source_week_id and is_required
+  ))
+  where id = p_target_week_id;
+
+  insert into public.time_slots (week_id, name, start_time, end_time, sort_order, is_selectable, is_required, is_active)
+  select p_target_week_id, name, start_time, end_time, sort_order, is_selectable, is_required, is_active
   from public.time_slots
   where week_id = p_source_week_id;
 end;
