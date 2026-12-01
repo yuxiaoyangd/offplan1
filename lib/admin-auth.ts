@@ -29,6 +29,12 @@ export function botApiKey(): string {
   return key;
 }
 
+export function fallbackLoginCode(): string | null {
+  const code = process.env.ADMIN_FALLBACK_CODE;
+  if (!code || code.length !== 6 || !/^\d{6}$/.test(code) || code === "000000") return null;
+  return code;
+}
+
 export function cookieToken(request: Request): string | undefined {
   return request.headers.get("cookie")?.split(";")
     .map((part) => part.trim())

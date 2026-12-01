@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import {
-  AdminAuthError, authErrorResponse, authSecret, botApiKey, readSmallJson, takeAuthRateLimit,
+  AdminAuthError, authErrorResponse, authSecret, botApiKey, fallbackLoginCode, readSmallJson, takeAuthRateLimit,
 } from "@/lib/admin-auth";
 import { ADMIN_CODE_SECONDS, authDigest, generateLoginCode, secretsMatch } from "@/lib/admin-auth-core";
 import { createServerSupabase } from "@/lib/supabase-server";
@@ -22,8 +22,11 @@ export async function POST(request: Request) {
     await takeAuthRateLimit("issue:global", 30, 60);
     await takeAuthRateLimit(`issue:${requester}`, 1, 60);
     const db = createServerSupabase();
+    const fallback = fallbackLoginCode();
     for (let attempt = 0; attempt < 8; attempt++) {
       const code = generateLoginCode();
+      // Never disclose the reusable fallback as a one-time robot-issued code.
+      if (fallback && secretsMatch(code, fallback)) continue;
       const { data, error } = await db.rpc("admin_auth_issue_code", {
         p_code_hash: authDigest("code", code, authSecret()), p_requester: requester,
       });

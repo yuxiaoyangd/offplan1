@@ -7,6 +7,8 @@ const { PGlite } = require("@electric-sql/pglite");
 const createLoader = require("./helpers/load-ts.cjs");
 
 let db;
+let failSessionInsert = false;
+const rpcCalls = [];
 const sqlFile = (name) => fs.readFileSync(path.join(__dirname, "../supabase", name), "utf8");
 const hash = () => randomBytes(32).toString("hex");
 const query = async (sql, params = []) => (await db.query(sql, params)).rows;
@@ -16,6 +18,7 @@ const rpc = async (name, args) => (await query(`select public.${name}(${args.map
 // Supabase transport is replaced so no tests touch the configured live database.
 const fakeDb = {
   rpc: async (name, args) => {
+    rpcCalls.push(name);
     const order = {
       admin_auth_take_rate_limit: ["p_key", "p_limit", "p_window_seconds"],
       admin_auth_issue_code: ["p_code_hash", "p_requester"],
@@ -30,6 +33,14 @@ const fakeDb = {
     let expiry;
     let deleting = false;
     const builder = {
+      async insert(row) {
+        if (failSessionInsert) return { error: new Error("Database unavailable") };
+        try {
+          await query("insert into admin_sessions(token_hash,requester,expires_at) values ($1,$2,$3)",
+            [row.token_hash, row.requester, row.expires_at]);
+          return { error: null };
+        } catch (error) { return { error }; }
+      },
       select() { return builder; },
       delete() { deleting = true; return builder; },
       eq(column, value) { assert.equal(column, "token_hash"); token = value; return builder; },
@@ -47,14 +58,15 @@ const fakeDb = {
   },
 };
 
-const load = createLoader({
+const transportOverrides = {
   "@/lib/supabase-server": {
     createServerSupabase: () => fakeDb,
     getSupabaseServerConfig: () => ({ url: "https://db.test", key: "sb_secret_test_server_key" }),
   },
   // admin-auth imports the same module through a relative path.
   "./supabase-server": { createServerSupabase: () => fakeDb },
-});
+};
+const load = createLoader(transportOverrides);
 const core = load("lib/admin-auth-core.ts");
 const auth = load("lib/admin-auth.ts");
 const issue = load("app/api/admin/auth/issue-code/route.ts").POST;
@@ -92,7 +104,12 @@ before(async () => {
   await db.exec(sqlFile("admin_auth_migration.sql"));
 });
 
-beforeEach(async () => { await db.exec("delete from admin_login_codes; delete from admin_sessions; delete from admin_auth_rate_limits;"); });
+beforeEach(async () => {
+  delete process.env.ADMIN_FALLBACK_CODE;
+  failSessionInsert = false;
+  rpcCalls.length = 0;
+  await db.exec("delete from admin_login_codes; delete from admin_sessions; delete from admin_auth_rate_limits;");
+});
 after(async () => { await db?.close(); });
 
 test("migration is repeatable without clearing schedule data", async () => {
@@ -252,6 +269,132 @@ test("login accepts leading zeros, sets a two-week cookie, rejects replay, and l
   assert.equal(loggedOut.status, 200);
   assert.match(loggedOut.headers.get("set-cookie"), /Max-Age=0/i);
   assert.equal((await session(request("/api/admin/auth/session", undefined, { headers: { Cookie: cookie } }))).status, 401);
+});
+
+test("fallback code with leading zeros is reusable and creates separate fourteen-day sessions", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "000001";
+  const first = await login(request("/api/admin/auth/login", { code: "000001" }));
+  const second = await login(request("/api/admin/auth/login", { code: "000001" }));
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.notEqual(cookieOf(first), cookieOf(second));
+  assert.match(first.headers.get("set-cookie"), /Max-Age=1209600/i);
+  assert.match(first.headers.get("set-cookie"), /HttpOnly/i);
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  assert.deepEqual(Object.keys(await first.json()).sort(), ["expiresAt", "success"]);
+  const rows = await query("select requester,extract(epoch from expires_at-created_at)::float as seconds from admin_sessions");
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.requester === "fallback" && Math.abs(row.seconds - 14 * 86400) < 2));
+  assert.equal((await query("select * from admin_login_codes")).length, 0);
+  assert.ok(!rpcCalls.includes("admin_auth_consume_code"));
+  for (const cookie of [cookieOf(first), cookieOf(second)]) {
+    assert.equal((await session(request("/api/admin/auth/session", undefined, { headers: { Cookie: cookie } }))).status, 200);
+  }
+  assert.equal((await logout(request("/api/admin/auth/logout", {}, { headers: { Cookie: cookieOf(first) } }))).status, 200);
+  assert.equal((await session(request("/api/admin/auth/session", undefined, { headers: { Cookie: cookieOf(first) } }))).status, 401);
+  assert.equal((await session(request("/api/admin/auth/session", undefined, { headers: { Cookie: cookieOf(second) } }))).status, 200);
+});
+
+test("missing, zero and malformed fallback configurations never authenticate an unissued code", async () => {
+  for (const value of [undefined, "", "000000", "12345", "1234567", "abcdef", "000001\n", " 000001", "０００００１"]) {
+    if (value === undefined) delete process.env.ADMIN_FALLBACK_CODE;
+    else process.env.ADMIN_FALLBACK_CODE = value;
+    const code = value === "000000" ? "000000" : "000001";
+    const response = await login(request("/api/admin/auth/login", { code }));
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get("set-cookie"), null);
+  }
+  assert.equal((await query("select * from admin_sessions")).length, 0);
+});
+
+test("enabled fallback leaves ordinary code consumption and request count unchanged", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  await rpc("admin_auth_issue_code", [core.authDigest("code", "000123", process.env.ADMIN_AUTH_SECRET), "alice"]);
+  const response = await login(request("/api/admin/auth/login", { code: "000123" }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(rpcCalls, ["admin_auth_take_rate_limit", "admin_auth_take_rate_limit", "admin_auth_consume_code"]);
+  assert.equal((await query("select requester from admin_sessions"))[0].requester, "alice");
+  assert.equal((await login(request("/api/admin/auth/login", { code: "000123" }))).status, 401);
+});
+
+test("000000 remains a valid one-time robot code when the fallback is disabled", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "000000";
+  await rpc("admin_auth_issue_code", [core.authDigest("code", "000000", process.env.ADMIN_AUTH_SECRET), "alice"]);
+  assert.equal((await login(request("/api/admin/auth/login", { code: "000000" }))).status, 200);
+  assert.equal((await login(request("/api/admin/auth/login", { code: "000000" }))).status, 401);
+  assert.equal((await query("select requester from admin_sessions"))[0].requester, "alice");
+});
+
+test("changing or disabling fallback affects new logins while existing sessions remain valid", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  const loggedIn = await login(request("/api/admin/auth/login", { code: "293232" }));
+  assert.equal(loggedIn.status, 200);
+  const cookie = cookieOf(loggedIn);
+  process.env.ADMIN_FALLBACK_CODE = "000000";
+  assert.equal((await login(request("/api/admin/auth/login", { code: "293232" }))).status, 401);
+  assert.equal((await session(request("/api/admin/auth/session", undefined, { headers: { Cookie: cookie } }))).status, 200);
+  process.env.ADMIN_FALLBACK_CODE = "000001";
+  assert.equal((await login(request("/api/admin/auth/login", { code: "293232" }))).status, 401);
+  assert.equal((await login(request("/api/admin/auth/login", { code: "000001" }))).status, 200);
+});
+
+test("a correct fallback never bypasses the existing login rate limit", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await login(request("/api/admin/auth/login", { code: "293231" }))).status, 401);
+  }
+  const response = await login(request("/api/admin/auth/login", { code: "293232" }));
+  assert.equal(response.status, 429);
+  assert.ok(Number(response.headers.get("retry-after")) > 0);
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal((await query("select * from admin_sessions")).length, 0);
+});
+
+test("fallback login rejects foreign origins and malformed inputs", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  assert.equal((await login(request("/api/admin/auth/login", { code: "293232" }, { headers: { Origin: "https://evil.test" } }))).status, 403);
+  for (const code of [293232, "293232\n", " 293232", "２９３２３２"]) {
+    assert.equal((await login(request("/api/admin/auth/login", { code }))).status, 400);
+  }
+  assert.equal((await query("select * from admin_sessions")).length, 0);
+});
+
+test("fallback session storage failure returns no cookie and does not authenticate", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  failSessionInsert = true;
+  const response = await login(request("/api/admin/auth/login", { code: "293232" }));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal((await query("select * from admin_sessions")).length, 0);
+});
+
+test("robot issuance skips fallback collisions without storing or disclosing that code", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  let generated = 0;
+  const deterministicIssue = createLoader({
+    ...transportOverrides,
+    "@/lib/admin-auth-core": { ...core, generateLoginCode: () => generated++ === 0 ? "293232" : "012345" },
+  })("app/api/admin/auth/issue-code/route.ts").POST;
+  const response = await deterministicIssue(botRequest("alice"));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).code, "012345");
+  assert.equal(generated, 2);
+  const codes = await query("select code_hash from admin_login_codes");
+  assert.deepEqual(codes, [{ code_hash: core.authDigest("code", "012345", process.env.ADMIN_AUTH_SECRET) }]);
+});
+
+test("repeated fallback collisions fail closed after the existing retry budget", async () => {
+  process.env.ADMIN_FALLBACK_CODE = "293232";
+  let generated = 0;
+  const deterministicIssue = createLoader({
+    ...transportOverrides,
+    "@/lib/admin-auth-core": { ...core, generateLoginCode: () => { generated++; return "293232"; } },
+  })("app/api/admin/auth/issue-code/route.ts").POST;
+  const response = await deterministicIssue(botRequest("alice"));
+  assert.equal(response.status, 503);
+  assert.equal(generated, 8);
+  assert.equal((await query("select * from admin_login_codes")).length, 0);
+  assert.ok(!(await response.text()).includes("293232"));
 });
 
 test("malformed, expired and cross-origin login requests fail without creating sessions", async () => {

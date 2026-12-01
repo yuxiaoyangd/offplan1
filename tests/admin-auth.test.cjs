@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const load = require("./helpers/load-ts.cjs")();
 const core = load("lib/admin-auth-core.ts");
+const { fallbackLoginCode } = load("lib/admin-auth.ts");
 const { safeAdminNext } = load("lib/admin-navigation.ts");
 const { allowedAdminDataPath } = load("lib/admin-data-policy.ts");
 
@@ -24,6 +25,24 @@ test("digests are secret-dependent and separated by purpose", () => {
   assert.equal(core.secretsMatch("secret", "secret"), true);
   assert.equal(core.secretsMatch("secret", "secrex"), false);
   assert.equal(core.secretsMatch("secret", ""), false);
+});
+
+test("fallback config accepts only six nonzero ASCII digits and preserves leading zeros", () => {
+  const saved = process.env.ADMIN_FALLBACK_CODE;
+  try {
+    for (const value of [undefined, "", "000000", "12345", "1234567", "abcdef", "000001\n", " 000001", "000001 ", "０００００１"]) {
+      if (value === undefined) delete process.env.ADMIN_FALLBACK_CODE;
+      else process.env.ADMIN_FALLBACK_CODE = value;
+      assert.equal(fallbackLoginCode(), null);
+    }
+    for (const value of ["000001", "000010", "293232", "999999"]) {
+      process.env.ADMIN_FALLBACK_CODE = value;
+      assert.equal(fallbackLoginCode(), value);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.ADMIN_FALLBACK_CODE;
+    else process.env.ADMIN_FALLBACK_CODE = saved;
+  }
 });
 
 test("return paths remain on admin pages without login loops or open redirects", () => {
