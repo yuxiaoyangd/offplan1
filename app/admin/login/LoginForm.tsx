@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import styles from "../auth.module.css";
 
 const CODE_LENGTH = 6;
@@ -13,10 +13,16 @@ function normalizeDigits(value: string) {
 
 export default function LoginForm({ nextPath }: { nextPath: string }) {
   const [digits, setDigits] = useState<string[]>(() => Array(CODE_LENGTH).fill(""));
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const submitting = useRef(false);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   const pendingFocus = useRef<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const robotInfoTrigger = useRef<HTMLButtonElement | null>(null);
+  const robotInfoPanel = useRef<HTMLElement | null>(null);
+  const [robotInfoOpen, setRobotInfoOpen] = useState(true);
+  const [phase, setPhase] = useState<"idle" | "verifying" | "redirecting">("idle");
   const [message, setMessage] = useState("");
+  const busy = phase !== "idle";
   const code = digits.join("");
   const complete = digits.every((digit) => /^\d$/.test(digit));
 
@@ -26,12 +32,49 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
     input?.select();
   }
 
+  function handleCardClick(event: MouseEvent<HTMLElement>) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (busy || target?.closest("button, a")) return;
+    if (message && complete) {
+      setDigits(Array(CODE_LENGTH).fill(""));
+      setMessage("");
+      focusDigit(0);
+      return;
+    }
+    if (target?.closest("input")) return;
+    const emptyIndex = digits.findIndex((digit) => !digit);
+    focusDigit(emptyIndex === -1 ? 0 : emptyIndex);
+  }
+
+  function closeRobotInfo() {
+    setRobotInfoOpen(false);
+    robotInfoTrigger.current?.focus({ preventScroll: true });
+  }
+
+  function handleHelpKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && robotInfoOpen) {
+      event.preventDefault();
+      closeRobotInfo();
+    }
+  }
+
+  useEffect(() => {
+    if (robotInfoOpen && document.activeElement === robotInfoTrigger.current) {
+      robotInfoPanel.current?.focus({ preventScroll: true });
+    }
+  }, [robotInfoOpen]);
+
   useLayoutEffect(() => {
     if (pendingFocus.current !== null) {
       focusDigit(pendingFocus.current);
       pendingFocus.current = null;
     }
   }, [digits]);
+
+  useEffect(() => {
+    // Re-entering or pasting the same code can retry a failed request.
+    if (complete) formRef.current?.requestSubmit();
+  }, [digits, complete]);
 
   function fillDigits(index: number, value: string) {
     const incoming = normalizeDigits(value).slice(0, CODE_LENGTH);
@@ -76,8 +119,9 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !complete) return;
-    setBusy(true);
+    if (submitting.current || !complete) return;
+    submitting.current = true;
+    setPhase("verifying");
     setMessage("");
     try {
       const response = await fetch("/api/admin/auth/login", {
@@ -87,18 +131,20 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
       const result = await response.json();
       if (!response.ok) {
         setMessage(result.message || "登录失败，请稍后重试");
+      } else {
+        setPhase("redirecting");
+        window.location.replace(nextPath);
         return;
       }
-      window.location.replace(nextPath);
     } catch {
       setMessage("连接失败，请检查网络后重试");
-    } finally {
-      setBusy(false);
     }
+    submitting.current = false;
+    setPhase("idle");
   }
 
   return <main className={styles.loginPage}>
-    <div className={styles.loginShell}>
+    <div className={styles.loginShell} onKeyDown={handleHelpKeyDown}>
     <header className={styles.loginHeader}>
       <Link href="/" className={styles.siteName} aria-label="返回 offplan 首页">
         <span className={styles.siteWordmark}>offplan</span>
@@ -106,7 +152,8 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
       </Link>
       <span className={styles.portalBadge}>管理后台登录</span>
     </header>
-    <section className={styles.card} aria-labelledby="login-title">
+    <div className={styles.cardGroup}>
+    <section className={styles.card} aria-labelledby="login-title" onClick={handleCardClick}>
       <figure className={styles.robotGuide}>
         <figcaption className={styles.guideCopy}>
           <h1 id="login-title">请输入验证码</h1>
@@ -114,11 +161,16 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
             <li><span className={styles.stepNumber}>1 .</span><span>通过企微扫一扫</span></li>
             <li><span className={styles.stepNumber}>2 .</span><span>给企微机器人洛洛发送 <strong>“验证码”</strong></span></li>
           </ol>
+          <button ref={robotInfoTrigger} className={styles.whyButton} type="button"
+            aria-expanded={robotInfoOpen} aria-controls="robot-explanation"
+            onClick={() => setRobotInfoOpen((open) => !open)}>
+            为何使用企微机器人？
+          </button>
         </figcaption>
         <Image src="/images/wecom-robot-qr.png" width={176} height={176}
           alt="洛洛企微机器人二维码" priority unoptimized />
       </figure>
-      <form className={styles.form} onSubmit={login}>
+      <form ref={formRef} className={styles.form} onSubmit={login} aria-busy={busy}>
         <fieldset className={styles.codeGroup} disabled={busy}>
           <legend className={styles.srOnly}>6 位数字验证码</legend>
           {digits.map((digit, index) => (
@@ -134,12 +186,41 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
               onKeyDown={(event) => handleKeyDown(event, index)} />
           ))}
         </fieldset>
-        {message ? <p id="login-error" className={styles.error} role="alert">{message}</p> : null}
-        <button className={`btn-primary ${styles.submit}`} type="submit" disabled={busy || !complete}>
-          {busy ? "正在验证…" : "登录"}
-        </button>
+        <div className={styles.feedback}>
+          {busy ? <p className={styles.status} role="status">
+            {phase === "redirecting" ? "登录成功，正在进入…" : "正在验证…"}
+          </p>
+            : message ? <p id="login-error" className={styles.error} role="alert">{message}</p> : null}
+        </div>
       </form>
     </section>
+    {robotInfoOpen ? <aside ref={robotInfoPanel} id="robot-explanation" className={styles.explanationCard}
+      aria-labelledby="robot-explanation-title" tabIndex={-1}>
+      <div className={styles.explanationHeader}>
+        <h2 id="robot-explanation-title">
+          <Image src="/images/wecom.svg" width={20} height={20} alt="" className={styles.explanationIcon} />
+          为何使用企微机器人？
+        </h2>
+        <button className={styles.closeExplanation} type="button" aria-label="关闭说明" onClick={closeRobotInfo}>
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+      <ul className={styles.explanationList}>
+        <li>
+          <h3>保护内部信息</h3>
+          <p>后台涉及排班与人员信息，需要登录后查看，减少内部信息直接暴露在公网的风险。</p>
+        </li>
+        <li>
+          <h3>复用企微身份核验</h3>
+          <p>借助企微已有的组织身份与机器人访问限制，减少单独注册账号、维护名单和核验身份的成本。</p>
+        </li>
+        <li>
+          <h3>仅组织成员可取码</h3>
+          <p>只有机器人所在企微组织的成员才能领取验证码。请使用对应组织的企微账号联系机器人。</p>
+        </li>
+      </ul>
+    </aside> : null}
+    </div>
     </div>
   </main>;
 }
