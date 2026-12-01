@@ -1,4 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
+import { authErrorResponse, requireAdminApi } from "@/lib/admin-auth";
+import { createServerSupabase } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -28,11 +29,14 @@ function errorResponse(message: string, status: number) {
 }
 
 export async function POST(request: Request) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  try {
+    await requireAdminApi(request);
+  } catch (error) {
+    return authErrorResponse(error);
+  }
   const cloudRunUrl = process.env.CLOUD_RUN_XLS_EXPORT_URL;
 
-  if (!supabaseUrl || !supabaseKey || !cloudRunUrl) {
+  if (!cloudRunUrl) {
     return errorResponse("兼容导出服务尚未配置", 503);
   }
 
@@ -63,9 +67,7 @@ export async function POST(request: Request) {
     return errorResponse("当前导出文件不是有效的 XLS", 422);
   }
 
-  const supabase = createClient(supabaseUrl, supabaseKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const supabase = createServerSupabase();
 
   const { data: snapshot, error: snapshotError } = await supabase
     .from("week_import_snapshots")

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { buildDaysFromRange, formatWeekRange } from "@/lib/date";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/admin-supabase";
 import type { RiderRow, RiderScheduleRow, ScheduleTeamRow, ScheduleWeekRow, TimeSlotRow } from "@/lib/types";
 
 export default function HistoryDetailPage() {

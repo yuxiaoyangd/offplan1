@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey } from "@/lib/date";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/admin-supabase";
 import { buildSlotSelection } from "@/lib/slot-rules";
 import ImportWeekDialog from "./ImportWeekDialog";
 import ContractEndEntry from "./ContractEndEntry";
@@ -134,6 +134,7 @@ export default function AdminPage() {
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [loadedOverviewWeekId, setLoadedOverviewWeekId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const [selectedRiderIds, setSelectedRiderIds] = useState<Set<string>>(() => new Set());
   const [quickFilter, setQuickFilter] = useState<QuickFilterKey | null>(null);
@@ -1066,16 +1067,33 @@ export default function AdminPage() {
           setTeamCountsByWeek((current) => ({ ...current, [activeWeek.id]: data.length }));
         }
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "week_import_snapshots" }, async () => {
-        const { data } = await supabase.from("week_import_snapshots").select("week_id");
-        if (data) setImportedWeekIds(new Set(data.map((snapshot) => snapshot.week_id)));
-      })
       .subscribe();
+    // Snapshots are private after login is enabled; refresh their status through
+    // the authenticated backend instead of an anonymous realtime subscription.
+    const snapshotRefreshTimer = window.setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data } = await supabase.from("week_import_snapshots").select("week_id");
+      if (data) setImportedWeekIds(new Set(data.map((snapshot) => snapshot.week_id)));
+    }, 30_000);
     return () => {
       if (scheduleRefreshTimer !== null) window.clearTimeout(scheduleRefreshTimer);
+      window.clearInterval(snapshotRefreshTimer);
       void supabase.removeChannel(channel);
     };
   }, [activeWeek]);
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const response = await fetch("/api/admin/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
+      window.location.replace("/admin/login");
+    } catch {
+      setMessage("退出失败，请稍后重试");
+      setLoggingOut(false);
+    }
+  }
 
   async function saveWeek(week: ScheduleWeekRow) {
     if (!week.start_date || !week.end_date) { setMessage("请完整填写起止日期。"); return; }
@@ -1328,7 +1346,12 @@ export default function AdminPage() {
         </div>
       ) : null}
       <header className="page-header">
-        <h1>后台管理</h1>
+        <div className="admin-heading-row">
+          <h1>后台管理</h1>
+          <button className="admin-logout" type="button" disabled={loggingOut} onClick={() => void handleLogout()}>
+            {loggingOut ? "退出中…" : "退出登录"}
+          </button>
+        </div>
         <p>排班周管理 · 排班总览 <ContractEndEntry /></p>
       </header>
       {message ? <div className="toast-pill">{message}</div> : null}

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { parseRiderTeamFile, parseXlsFile, validateRiderTeamFile } from "@/lib/xls";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/admin-supabase";
 import type {
   RiderTeamFileData,
   RiderTeamValidation,

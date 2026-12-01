@@ -414,6 +414,12 @@ select:focus-visible,
   font-weight: 400;
 }
 
+.admin-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.page-header .admin-heading-row h1 { margin: 0; }
+.admin-logout { flex-shrink: 0; padding: 4px 0 4px 8px; border: 0; background: none; color: var(--text-muted); font-size: 13px; line-height: 1.5; white-space: nowrap; cursor: pointer; }
+.admin-logout:hover:not(:disabled) { color: var(--text-main); text-decoration: underline; text-underline-offset: 3px; }
+.admin-logout:disabled { opacity: .5; cursor: default; }
+
 .toast-pill {
   position: fixed;
   top: 50%;

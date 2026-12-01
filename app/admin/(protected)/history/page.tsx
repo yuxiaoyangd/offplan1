@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import { formatWeekRange } from "@/lib/date";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/admin-supabase";
 import type { ExportXlsData, ScheduleWeekRow } from "@/lib/types";
 
 const XLS_TEMPLATE_BUCKET = "xls-templates";
