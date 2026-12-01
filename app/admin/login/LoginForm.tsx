@@ -178,7 +178,7 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
               className={styles.digit} name={`code-${index + 1}`} type="text" inputMode="numeric"
               autoComplete={index === 0 ? "one-time-code" : "off"} pattern="[0-9]" maxLength={CODE_LENGTH}
               required value={digit} aria-label={`验证码第 ${index + 1} 位`} aria-invalid={Boolean(message)}
-              aria-describedby={message ? "login-error" : undefined}
+              aria-describedby={message ? "login-error" : "login-status"}
               onFocus={(event) => event.currentTarget.select()}
               onClick={(event) => event.currentTarget.select()}
               onChange={(event) => fillDigits(index, event.target.value)}
@@ -187,10 +187,11 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
           ))}
         </fieldset>
         <div className={styles.feedback}>
-          {busy ? <p className={styles.status} role="status">
+          {busy ? <p id="login-status" className={styles.status} role="status">
             {phase === "redirecting" ? "登录成功，正在进入…" : "正在验证…"}
           </p>
-            : message ? <p id="login-error" className={styles.error} role="alert">{message}</p> : null}
+            : message ? <p id="login-error" className={styles.error} role="alert">{message}</p>
+              : <p id="login-status" className={styles.status}>请输入 6 位验证码</p>}
         </div>
       </form>
     </section>
