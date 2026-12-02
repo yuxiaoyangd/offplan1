@@ -11,7 +11,11 @@ function normalizeDigits(value: string) {
   return value.normalize("NFKC").replace(/\D/g, "");
 }
 
-export default function LoginForm({ nextPath }: { nextPath: string }) {
+export default function LoginForm({ nextPath, qrSrc, iconSrc }: {
+  nextPath: string;
+  qrSrc: string;
+  iconSrc: string;
+}) {
   const [digits, setDigits] = useState<string[]>(() => Array(CODE_LENGTH).fill(""));
   const formRef = useRef<HTMLFormElement | null>(null);
   const submitting = useRef(false);
@@ -177,8 +181,8 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
               setQrFailed(false);
             }}>重新加载</button>
           </div> : <Image className={styles.qrImage}
-            src={`/images/wecom-robot-qr.png${qrRetry ? `?retry=${qrRetry}` : ""}`}
-            width={176} height={176} alt="洛洛企微机器人二维码" priority unoptimized
+            src={qrRetry ? `/images/wecom-robot-qr.png?retry=${qrRetry}` : qrSrc}
+            width={176} height={176} alt="洛洛企微机器人二维码" loading="eager" unoptimized
             onError={() => setQrFailed(true)} />}
         </div>
       </figure>
@@ -212,7 +216,7 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
       <div className={styles.explanationHeader}>
         <h2 id="robot-explanation-title">
           为何使用<span className={styles.robotLabel}>
-            <Image src="/images/wecom.svg" width={20} height={20} alt="" className={styles.explanationIcon} />
+            <Image src={iconSrc} width={20} height={20} alt="" loading="eager" unoptimized className={styles.explanationIcon} />
             企微机器人</span>？
         </h2>
         <button className={styles.closeExplanation} type="button" aria-label="关闭说明" onClick={closeRobotInfo}>
