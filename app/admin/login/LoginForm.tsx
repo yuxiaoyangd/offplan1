@@ -20,6 +20,8 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
   const robotInfoTrigger = useRef<HTMLButtonElement | null>(null);
   const robotInfoPanel = useRef<HTMLElement | null>(null);
   const [robotInfoOpen, setRobotInfoOpen] = useState(true);
+  const [qrFailed, setQrFailed] = useState(false);
+  const [qrRetry, setQrRetry] = useState(0);
   const [phase, setPhase] = useState<"idle" | "verifying" | "redirecting">("idle");
   const [message, setMessage] = useState("");
   const busy = phase !== "idle";
@@ -167,8 +169,18 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
             为何使用企微机器人？
           </button>
         </figcaption>
-        <Image src="/images/wecom-robot-qr.png" width={176} height={176}
-          alt="洛洛企微机器人二维码" priority unoptimized />
+        <div className={styles.qrCode}>
+          {qrFailed ? <div className={styles.qrError}>
+            <p role="status">二维码加载失败</p>
+            <button type="button" onClick={() => {
+              setQrRetry(Date.now());
+              setQrFailed(false);
+            }}>重新加载</button>
+          </div> : <Image className={styles.qrImage}
+            src={`/images/wecom-robot-qr.png${qrRetry ? `?retry=${qrRetry}` : ""}`}
+            width={176} height={176} alt="洛洛企微机器人二维码" priority unoptimized
+            onError={() => setQrFailed(true)} />}
+        </div>
       </figure>
       <form ref={formRef} className={styles.form} onSubmit={login} aria-busy={busy}>
         <fieldset className={styles.codeGroup} disabled={busy}>
@@ -199,8 +211,9 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
       aria-labelledby="robot-explanation-title" tabIndex={-1}>
       <div className={styles.explanationHeader}>
         <h2 id="robot-explanation-title">
-          <Image src="/images/wecom.svg" width={20} height={20} alt="" className={styles.explanationIcon} />
-          为何使用企微机器人？
+          为何使用<span className={styles.robotLabel}>
+            <Image src="/images/wecom.svg" width={20} height={20} alt="" className={styles.explanationIcon} />
+            企微机器人</span>？
         </h2>
         <button className={styles.closeExplanation} type="button" aria-label="关闭说明" onClick={closeRobotInfo}>
           <span aria-hidden="true">×</span>
