@@ -20,6 +20,7 @@ export type TimeSlotRow = {
   sort_order: number;
   is_selectable: boolean;
   is_required: boolean;
+  selection_limit: number | null;
   is_active: boolean;
 };
 

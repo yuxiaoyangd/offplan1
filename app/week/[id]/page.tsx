@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { buildDaysFromRange, formatWeekRange } from "@/lib/date";
@@ -17,6 +17,7 @@ const SHOW_REST_MODE_CHOICE = false;
 type RpcResult = {
   success?: boolean;
   message?: string;
+  fullSlotId?: string;
 };
 
 type SubmittedDay = {
@@ -130,6 +131,7 @@ export default function WeekSchedulePage() {
   const [rider, setRider] = useState<RiderRow | null>(null);
   const [draftName, setDraftName] = useState("");
   const [allSlots, setAllSlots] = useState<TimeSlotRow[]>([]);
+  const [slotCounts, setSlotCounts] = useState<Record<string, number> | "error" | null>(null);
   const [schedules, setSchedules] = useState<RiderScheduleRow[]>([]);
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [allRestCounts, setAllRestCounts] = useState<Record<string, number>>({});
@@ -151,11 +153,21 @@ export default function WeekSchedulePage() {
     [allSlots],
   );
   const requiredSlots = week?.required_slots ?? 1;
+  const hasLimitedSlots = selectableSlots.some((slot) => slot.selection_limit != null);
+  const slotCountsReady = !hasLimitedSlots || (slotCounts !== null && slotCounts !== "error");
+  const fullSlotIds = useMemo(() => {
+    if (!slotCounts || slotCounts === "error") return new Set<string>();
+    return new Set(selectableSlots
+      .filter((slot) => slot.selection_limit != null && (slotCounts[slot.id] ?? 0) >= slot.selection_limit)
+      .map((slot) => slot.id));
+  }, [selectableSlots, slotCounts]);
+  const hasFullSelection = uniformSlotIds.some((id) => fullSlotIds.has(id));
   const mandatorySlotIds = useMemo(
     () => selectableSlots.filter((slot) => slot.is_required).map((slot) => slot.id),
     [selectableSlots],
   );
-  const hasValidSlotSelection = uniformSlotIds.length === requiredSlots
+  const hasValidSlotSelection = slotCountsReady && uniformSlotIds.length === requiredSlots
+    && !hasFullSelection
     && mandatorySlotIds.every((id) => uniformSlotIds.includes(id));
   const weekDays = useMemo(
     () => week ? buildDaysFromRange(week.start_date, week.end_date) : [],
@@ -194,10 +206,17 @@ export default function WeekSchedulePage() {
   }, [submittedDays]);
   const hasActualSchedule = schedules.some((entry) => entry.slot_id === null || entry.is_selected === true);
 
+  const refreshSlotCounts = useCallback(async () => {
+    if (!weekId) return;
+    const { data, error } = await supabase.rpc("get_week_slot_selection_counts", { p_week_id: weekId });
+    setSlotCounts((current) => error ? current ?? "error" : data ?? {});
+  }, [weekId]);
+
   useEffect(() => {
     async function loadWeek() {
       setWeekLoading(true);
       setWeekLoadCode(null);
+      setSlotCounts(null);
       try {
         const [weekRes, slotsRes] = await Promise.all([
           supabase.from("schedule_weeks").select("*").eq("id", weekId).maybeSingle(),
@@ -333,6 +352,13 @@ export default function WeekSchedulePage() {
   }, [selectableSlots, requiredSlots]);
 
   useEffect(() => {
+    if (!hasFullSelection) return;
+    setUniformSlotIds((current) => current.filter((id) => !fullSlotIds.has(id)));
+    setConfirmRandom(false);
+    setConfirmSpecified(false);
+  }, [fullSlotIds, hasFullSelection]);
+
+  useEffect(() => {
     const mode = rider?.rest_preference_mode ?? null;
     if (previousPreferenceMode.current && !mode) {
       setDraftMode(null);
@@ -438,6 +464,38 @@ export default function WeekSchedulePage() {
     };
   }, [week?.id, rider?.rider_id]);
 
+  const choosingSlots = Boolean(week && rider && !rider.rest_preference_mode && !hasActualSchedule && hasLimitedSlots);
+  useEffect(() => {
+    if (!choosingSlots) return;
+    let timer: number | undefined;
+    const queueRefresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refreshSlotCounts(), 300);
+    };
+    const channel = supabase
+      .channel(`slot-selection-counts-${weekId}`)
+      .on("postgres_changes", {
+        event: "INSERT", schema: "public", table: "rider_schedules", filter: `week_id=eq.${weekId}`,
+      }, queueRefresh)
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "rider_schedules", filter: `week_id=eq.${weekId}`,
+      }, queueRefresh)
+      .on("postgres_changes", {
+        event: "DELETE", schema: "public", table: "rider_schedules",
+      }, queueRefresh)
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "time_slots", filter: `week_id=eq.${weekId}`,
+      }, queueRefresh)
+      .subscribe((status) => { if (status === "SUBSCRIBED") queueRefresh(); });
+    void refreshSlotCounts();
+    window.addEventListener("focus", queueRefresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", queueRefresh);
+      void supabase.removeChannel(channel);
+    };
+  }, [choosingSlots, refreshSlotCounts, weekId]);
+
   async function saveEmployeeName() {
     const trimmed = draftName.trim();
     if (!trimmed) {
@@ -496,6 +554,7 @@ export default function WeekSchedulePage() {
   }
 
   function toggleUniformSlot(slotId: string) {
+    if (fullSlotIds.has(slotId)) return;
     if (mandatorySlotIds.includes(slotId)) {
       setMessage("该时段为必选时段，不可取消");
       return;
@@ -512,6 +571,14 @@ export default function WeekSchedulePage() {
 
   function validateSlotSelection() {
     if (hasValidSlotSelection) return true;
+    if (!slotCountsReady) {
+      setMessage(slotCounts === "error" ? "时段加载失败，请重试" : "时段加载中，请稍候");
+      return false;
+    }
+    if (hasFullSelection) {
+      setMessage("所选时段已满，请重新选择");
+      return false;
+    }
     setMessage(uniformSlotIds.length !== requiredSlots
       ? `请选择${requiredSlots}个时段`
       : "请选择全部必选时段");
@@ -537,6 +604,7 @@ export default function WeekSchedulePage() {
     const result = data as RpcResult | null;
     if (error || result?.success === false) {
       setMessage(error?.message ?? result?.message ?? "提交失败");
+      if (result?.fullSlotId) void refreshSlotCounts();
       return;
     }
     await refreshRiderSchedules();
@@ -563,6 +631,7 @@ export default function WeekSchedulePage() {
     const result = data as RpcResult | null;
     if (error || result?.success === false) {
       setMessage(error?.message ?? result?.message ?? "提交失败");
+      if (result?.fullSlotId) void refreshSlotCounts();
       return;
     }
     await refreshRiderSchedules();
@@ -611,6 +680,39 @@ export default function WeekSchedulePage() {
     && activeDraftMode !== null,
   );
   const noRestQuota = Object.keys(limits).length > 0 && Object.values(limits).every((v) => v === 0);
+  const visibleSlots = selectableSlots.filter((slot) => !fullSlotIds.has(slot.id));
+  let slotOptions;
+  if (!slotCountsReady) {
+    slotOptions = slotCounts === "error" ? (
+      <button className="btn-ghost btn-sm" type="button" onClick={() => void refreshSlotCounts()}>
+        时段加载失败，点击重试
+      </button>
+    ) : <p className="section-help" role="status">时段加载中…</p>;
+  } else {
+    slotOptions = (
+      <>
+        <div className="uniform-slot-grid">
+          {visibleSlots.map((slot) => (
+            <button
+              key={slot.id}
+              className={`uniform-slot ${uniformSlotIds.includes(slot.id) ? "active" : ""}`}
+              type="button"
+              aria-pressed={uniformSlotIds.includes(slot.id)}
+              aria-disabled={slot.is_required}
+              onClick={() => toggleUniformSlot(slot.id)}
+            >
+              <strong>{slot.name}</strong>
+              <span>{slot.start_time.slice(0, 5)}-{slot.end_time.slice(0, 5)}</span>
+              {slot.is_required ? <span className="required-slot-badge">必选</span> : null}
+            </button>
+          ))}
+        </div>
+        {fullSlotIds.size > 0 && visibleSlots.length < requiredSlots ? (
+          <p className="section-help" role="status">当前可选时段不足，请联系管理员。</p>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <main className={`page-container employee-page ${hasFixedSubmit ? "with-fixed-submit" : ""}`}>
@@ -795,22 +897,7 @@ export default function WeekSchedulePage() {
               </span>
             </div>
             <p className="section-help">选择本周统一出勤时段。标注“必选”的时段已自动选中，不可取消。</p>
-            <div className="uniform-slot-grid">
-              {selectableSlots.map((slot) => (
-                <button
-                  key={slot.id}
-                  className={`uniform-slot ${uniformSlotIds.includes(slot.id) ? "active" : ""}`}
-                  type="button"
-                  aria-pressed={uniformSlotIds.includes(slot.id)}
-                  aria-disabled={slot.is_required}
-                  onClick={() => toggleUniformSlot(slot.id)}
-                >
-                  <strong>{slot.name}</strong>
-                  <span>{slot.start_time.slice(0, 5)}-{slot.end_time.slice(0, 5)}</span>
-                  {slot.is_required ? <span className="required-slot-badge">必选</span> : null}
-                </button>
-              ))}
-            </div>
+            {slotOptions}
           </div>
 
           <div className="fixed-submit-bar">
@@ -839,22 +926,7 @@ export default function WeekSchedulePage() {
               </span>
             </div>
             <p className="section-help">所选时段将应用到除排休日外的每一天。必选时段已自动选中，不可取消。</p>
-            <div className="uniform-slot-grid">
-              {selectableSlots.map((slot) => (
-                <button
-                  key={slot.id}
-                  className={`uniform-slot ${uniformSlotIds.includes(slot.id) ? "active" : ""}`}
-                  type="button"
-                  aria-pressed={uniformSlotIds.includes(slot.id)}
-                  aria-disabled={slot.is_required}
-                  onClick={() => toggleUniformSlot(slot.id)}
-                >
-                  <strong>{slot.name}</strong>
-                  <span>{slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}</span>
-                  {slot.is_required ? <span className="required-slot-badge">必选</span> : null}
-                </button>
-              ))}
-            </div>
+            {slotOptions}
           </div>
 
           <div className="workflow-section">

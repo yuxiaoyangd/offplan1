@@ -7,6 +7,7 @@ const RPCS = new Set([
   "import_xls_week", "export_xls_week", "bulk_apply_default_slots", "bulk_apply_slot",
   "bulk_set_rider_rest", "bulk_clear_rider_rest", "bulk_clear_rider_schedules",
   "complete_week_schedules", "clone_week_slots", "save_week_slot_rules", "submit_specified_schedule",
+  "get_week_slot_selection_counts",
 ]);
 
 export function allowedAdminDataPath(parts: string[], method: string): boolean {

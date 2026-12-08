@@ -207,6 +207,57 @@ test("anonymous riders still submit random and specified schedules after writes 
   assert.deepEqual(rows, [{ rider_id: "random-rider", total: 7, rest: 0 }, { rider_id: "specified-rider", total: 7, rest: 1 }]);
 });
 
+test("weekly slot limits count each rider once across both submission modes and reopen after clearing", async () => {
+  const [{ id: week }] = await query("insert into schedule_weeks(start_date,end_date) values ('2027-01-11','2027-01-17') returning id");
+  const [{ id: team }] = await query("select id from schedule_teams where week_id=$1", [week]);
+  const [{ id: slot }] = await query("insert into time_slots(week_id,name,start_time,end_time) values ($1,'午高峰','10:00','12:00') returning id", [week]);
+  await query(`insert into riders(rider_id,week_id,team_id,name) values
+    ('first',$1,$2,'骑手甲'),('second',$1,$2,'骑手乙'),('third',$1,$2,'骑手丙')`, [week, team]);
+  assert.equal((await rpc("choose_random_rest_preference", ["first", week, [slot]])).success, true);
+
+  await db.exec(sqlFile("slot_selection_limits_migration.sql"));
+  assert.deepEqual(await query("select selection_limit from time_slots where id=$1", [slot]), [{ selection_limit: null }]);
+  await db.exec("set role service_role");
+  try {
+    const rules = [week, 1, [], [slot], [true]];
+    assert.equal((await rpc("save_week_slot_rules", [...rules, [false], [0]])).success, false);
+    assert.equal((await rpc("save_week_slot_rules", [...rules, [true], [2]])).success, false);
+    assert.equal((await rpc("save_week_slot_rules", [...rules, [false], [2]])).success, true);
+    assert.equal((await rpc("save_week_slot_rules", [...rules, [false]])).success, true);
+    const [{ id: copiedWeek }] = await query("insert into schedule_weeks(start_date,end_date) values ('2027-01-18','2027-01-24') returning id");
+    await rpc("clone_week_slots", [week, copiedWeek]);
+    assert.deepEqual(await query("select selection_limit from time_slots where week_id=$1", [copiedWeek]), [{ selection_limit: 2 }]);
+  } finally { await db.exec("reset role"); }
+
+  await db.exec(sqlFile("slot_selection_limits_migration.sql"));
+  await db.exec("set role anon");
+  try {
+    assert.deepEqual(await rpc("get_week_slot_selection_counts", [week]), { [slot]: 1 });
+    await assert.rejects(rpc("save_week_slot_rules", [week, 1, [], [slot], [true], [false], [null]]), /permission denied/);
+    assert.equal((await rpc("submit_specified_schedule", ["second", week, "2027-01-12", [slot]])).success, true);
+    assert.equal((await rpc("submit_specified_schedule", ["second", week, "2027-01-13", [slot]])).success, true);
+    assert.deepEqual(await rpc("get_week_slot_selection_counts", [week]), { [slot]: 2 });
+    assert.equal((await rpc("choose_random_rest_preference", ["third", week, [slot]])).fullSlotId, slot);
+    assert.equal((await rpc("submit_specified_schedule", ["third", week, "2027-01-14", [slot]])).fullSlotId, slot);
+    assert.deepEqual(await query("select id from rider_schedules where week_id=$1 and rider_id='third'", [week]), []);
+  } finally { await db.exec("reset role"); }
+
+  const rejected = await rpc("save_week_slot_rules", [week, 2, [slot], [slot], [true], [false], [1]]);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.message, /午高峰.*2 人/);
+  assert.deepEqual(rejected.slotSelectionCounts, { [slot]: 2 });
+  assert.deepEqual(await query("select selection_limit from time_slots where id=$1", [slot]), [{ selection_limit: 2 }]);
+  assert.deepEqual(await query("select required_slots, default_slot_ids from schedule_weeks where id=$1", [week]),
+    [{ required_slots: 1, default_slot_ids: [] }]);
+  assert.equal((await rpc("save_week_slot_rules", [week, 1, [], [slot], [true], [false], [2]])).success, true);
+
+  await rpc("bulk_clear_rider_schedules", [week, ["first"]]);
+  assert.deepEqual(await rpc("get_week_slot_selection_counts", [week]), { [slot]: 1 });
+  assert.equal((await rpc("choose_random_rest_preference", ["third", week, [slot]])).success, true);
+  assert.equal((await rpc("save_week_slot_rules", [week, 1, [], [slot], [true], [false], [null]])).success, true);
+  assert.deepEqual(await rpc("get_week_slot_selection_counts", [week]), { [slot]: 2 });
+});
+
 test("backend role can still create weeks and import/export templates after permission migration", async () => {
   await db.exec("set role service_role");
   try {

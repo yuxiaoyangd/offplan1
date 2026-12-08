@@ -1461,7 +1461,7 @@ select:focus-visible,
 
 .slot-config-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(284px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -1491,32 +1491,16 @@ select:focus-visible,
 
 .slot-config-item {
   --slot-config-column-height: 48px;
-  position: relative;
   min-width: 0;
   min-height: 66px;
   padding: 12px;
-  display: flex;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: stretch;
   gap: 6px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   background: var(--card-bg);
-}
-
-.slot-config-card-toggle {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: inherit;
-  cursor: pointer;
-}
-
-.slot-config-card-toggle:disabled {
-  cursor: default;
 }
 
 .slot-config-item.is-unselectable {
@@ -1526,12 +1510,9 @@ select:focus-visible,
 
 .slot-config-copy {
   min-width: 0;
-  height: var(--slot-config-column-height);
-  flex: 1;
   display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: 4px;
+  align-content: center;
+  gap: 2px;
 }
 
 .slot-config-copy strong {
@@ -1552,26 +1533,67 @@ select:focus-visible,
 }
 
 .slot-config-actions {
-  position: relative;
-  z-index: 1;
-  pointer-events: none;
   flex: none;
   height: var(--slot-config-column-height);
   display: grid;
-  grid-template-columns: auto 48px;
+  grid-template-columns: auto repeat(2, 48px);
   grid-template-rows: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 4px 6px;
 }
 
-.slot-config-actions .default-slot-toggle {
+.slot-config-actions .slot-required-toggle {
   grid-column: 2;
+  grid-row: 2;
+}
+
+.slot-config-actions .default-slot-toggle {
+  grid-column: 3;
   grid-row: 1 / span 2;
   height: 100%;
 }
 
+.slot-capacity-control {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.slot-capacity-control .clean-input {
+  appearance: textfield;
+  width: 44px;
+  height: 100%;
+  padding: 0 3px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+
+.slot-capacity-control input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.slot-capacity-help {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.slot-capacity-control input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
 .slot-policy-toggle {
-  pointer-events: auto;
   min-width: 48px;
   height: 100%;
   padding: 0 6px;

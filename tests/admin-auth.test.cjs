@@ -87,6 +87,7 @@ test("admin data gateway allows schedule operations but excludes credentials and
   assert.equal(allow("rest/v1/riders", "HEAD"), true);
   assert.equal(allow("rest/v1/rpc/import_xls_week", "POST"), true);
   assert.equal(allow("rest/v1/rpc/submit_specified_schedule", "POST"), true);
+  assert.equal(allow("rest/v1/rpc/get_week_slot_selection_counts", "POST"), true);
   assert.equal(allow("storage/v1/object/xls-templates/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/book.xls", "POST"), true);
   assert.equal(allow("storage/v1/object/xls-templates", "DELETE"), true);
   for (const path of ["rest/v1/admin_sessions", "rest/v1/admin_login_codes", "rest/v1/admin_auth_rate_limits",

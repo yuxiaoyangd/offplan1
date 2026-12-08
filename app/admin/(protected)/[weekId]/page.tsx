@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey } from "@/lib/date";
 import { calculateRestQuotas, MAX_TEAM_DAILY_REST } from "@/lib/rest-quota";
@@ -15,6 +15,7 @@ import type {
 
 const DEFAULT_WEEKDAY_LIMIT = 5;
 const DEFAULT_WEEKEND_LIMIT = 2;
+const MAX_SLOT_SELECTION_LIMIT = 2_147_483_647;
 const CONFIG_HISTORY_GUARD = "__offplanConfigHistoryGuard";
 
 type DateDraft = Pick<ScheduleWeekRow, "name" | "start_date" | "end_date" | "is_active" | "show_feedback_entry">;
@@ -23,6 +24,7 @@ type SlotRulesDraft = {
   defaultSlotIds: string[];
   selectableById: Record<string, boolean>;
   requiredById: Record<string, boolean>;
+  selectionLimitById: Record<string, number | null>;
 };
 
 function makeDateDraft(week: ScheduleWeekRow): DateDraft {
@@ -41,6 +43,7 @@ function makeSlotRulesDraft(week: ScheduleWeekRow, slots: TimeSlotRow[]): SlotRu
     defaultSlotIds: week.default_slot_ids ?? [],
     selectableById: Object.fromEntries(slots.map((slot) => [slot.id, slot.is_selectable])),
     requiredById: Object.fromEntries(slots.map((slot) => [slot.id, slot.is_required ?? false])),
+    selectionLimitById: Object.fromEntries(slots.map((slot) => [slot.id, slot.selection_limit ?? null])),
   };
 }
 
@@ -62,6 +65,7 @@ export default function WeekEditPage() {
   const [savingSection, setSavingSection] = useState<"dates" | "rules" | "limits" | null>(null);
   const [loading, setLoading] = useState(true);
   const [slots, setSlots] = useState<TimeSlotRow[]>([]);
+  const [slotSelectionCounts, setSlotSelectionCounts] = useState<Record<string, number> | null>(null);
   const [teams, setTeams] = useState<ScheduleTeamRow[]>([]);
   const [riders, setRiders] = useState<RiderRow[]>([]);
   const [schedules, setSchedules] = useState<RiderScheduleRow[]>([]);
@@ -74,6 +78,45 @@ export default function WeekEditPage() {
   const historyGuardActiveRef = useRef(false);
   const skipNextPopRef = useRef(false);
   const allowUnloadRef = useRef(false);
+
+  const updateSlotSelectionLimit = useCallback((
+    slotId: string,
+    update: (limit: number | null) => number | null,
+  ) => {
+    setSlotRulesDraft((current) => {
+      if (!current) return current;
+      const previous = current.selectionLimitById[slotId] ?? null;
+      const limit = update(previous);
+      if (Object.is(previous, limit)) return current;
+      return {
+        ...current,
+        selectionLimitById: { ...current.selectionLimitById, [slotId]: limit },
+      };
+    });
+    setSlotRulesDirty(true);
+  }, []);
+
+  const attachSlotCapacityWheel = useCallback((grid: HTMLDivElement | null) => {
+    if (!grid) return;
+
+    function onWheel(event: WheelEvent) {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || input !== document.activeElement
+        || input.disabled || event.ctrlKey || event.deltaY === 0) return;
+      const slotId = input.dataset.slotCapacityId;
+      if (!slotId) return;
+
+      event.preventDefault();
+      const step = event.deltaY < 0 ? 1 : -1;
+      updateSlotSelectionLimit(slotId, (limit) => {
+        const next = Math.min(Math.trunc(limit ?? 0) + step, MAX_SLOT_SELECTION_LIMIT);
+        return next > 0 ? next : null;
+      });
+    }
+
+    grid.addEventListener("wheel", onWheel, { passive: false });
+    return () => grid.removeEventListener("wheel", onWheel);
+  }, [updateSlotSelectionLimit]);
 
   const weekDays = useMemo(() => {
     if (!week) return [];
@@ -92,7 +135,8 @@ export default function WeekEditPage() {
     slotRulesDraft.defaultSlotIds.length !== (week.default_slot_ids ?? []).length ||
     slotRulesDraft.defaultSlotIds.some((id) => !(week.default_slot_ids ?? []).includes(id)) ||
     slots.some((slot) => (slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) !== slot.is_selectable
-      || (slotRulesDraft.requiredById[slot.id] ?? false) !== (slot.is_required ?? false))
+      || (slotRulesDraft.requiredById[slot.id] ?? false) !== (slot.is_required ?? false)
+      || (slotRulesDraft.selectionLimitById[slot.id] ?? null) !== (slot.selection_limit ?? null))
   );
   const selectableSlotCount = slots.filter((slot) => slotRulesDraft?.selectableById[slot.id] ?? slot.is_selectable).length;
   const mandatorySlotCount = slots.filter((slot) => slotRulesDraft?.requiredById[slot.id] ?? slot.is_required ?? false).length;
@@ -153,7 +197,7 @@ export default function WeekEditPage() {
     async function load() {
       setLoading(true);
       const { data: weekData } = await supabase.from("schedule_weeks").select("*").eq("id", weekId).maybeSingle();
-      const [slotsRes, teamsRes, limitsRes, ridersRes, schedulesRes] = await Promise.all([
+      const [slotsRes, teamsRes, limitsRes, ridersRes, schedulesRes, slotCountsRes] = await Promise.all([
         supabase.from("time_slots").select("*").eq("week_id", weekId).order("sort_order"),
         supabase.from("schedule_teams").select("*").eq("week_id", weekId).order("name"),
         weekData
@@ -161,6 +205,7 @@ export default function WeekEditPage() {
           : Promise.resolve({ data: [], error: null }),
         supabase.from("riders").select("*").eq("week_id", weekId),
         supabase.from("rider_schedules").select("*").eq("week_id", weekId).is("slot_id", null),
+        supabase.rpc("get_week_slot_selection_counts", { p_week_id: weekId }),
       ]);
       setWeek(weekData ?? null);
       setDateDraft(weekData ? makeDateDraft(weekData) : null);
@@ -168,6 +213,7 @@ export default function WeekEditPage() {
       setDateDirty(false);
       setSlotRulesDirty(false);
       setSlots(slotsRes.data ?? []);
+      setSlotSelectionCounts(slotCountsRes.error ? null : slotCountsRes.data ?? {});
       setTeams(teamsRes.data ?? []);
       setRiders(ridersRes.data ?? []);
       setSchedules(schedulesRes.data ?? []);
@@ -254,9 +300,20 @@ export default function WeekEditPage() {
   }, [message]);
 
   useEffect(() => {
-    async function refreshRestSchedules() {
-      const { data } = await supabase.from("rider_schedules").select("*").eq("week_id", weekId).is("slot_id", null);
-      if (data) setSchedules(data);
+    let refreshTimer: number | undefined;
+
+    async function refreshSchedules() {
+      const [schedulesRes, slotCountsRes] = await Promise.all([
+        supabase.from("rider_schedules").select("*").eq("week_id", weekId).is("slot_id", null),
+        supabase.rpc("get_week_slot_selection_counts", { p_week_id: weekId }),
+      ]);
+      if (schedulesRes.data) setSchedules(schedulesRes.data);
+      if (!slotCountsRes.error) setSlotSelectionCounts(slotCountsRes.data ?? {});
+    }
+
+    function queueScheduleRefresh() {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => void refreshSchedules(), 300);
     }
 
     const channel = supabase
@@ -288,14 +345,19 @@ export default function WeekEditPage() {
         const { data } = await supabase.from("riders").select("*").eq("week_id", weekId);
         if (data) setRiders(data);
       })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "rider_schedules", filter: `week_id=eq.${weekId}` }, refreshRestSchedules)
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "rider_schedules", filter: `week_id=eq.${weekId}` }, refreshRestSchedules)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "rider_schedules", filter: `week_id=eq.${weekId}` }, queueScheduleRefresh)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "rider_schedules", filter: `week_id=eq.${weekId}` }, queueScheduleRefresh)
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "rider_schedules" }, (payload) => {
         const deletedWeekId = (payload.old as { week_id?: string }).week_id;
-        if (!deletedWeekId || deletedWeekId === weekId) void refreshRestSchedules();
+        if (!deletedWeekId || deletedWeekId === weekId) queueScheduleRefresh();
       })
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+      .subscribe((status) => { if (status === "SUBSCRIBED") queueScheduleRefresh(); });
+    window.addEventListener("focus", queueScheduleRefresh);
+    return () => {
+      window.clearTimeout(refreshTimer);
+      window.removeEventListener("focus", queueScheduleRefresh);
+      void supabase.removeChannel(channel);
+    };
   }, [weekId]);
 
   async function refreshWeekSettings(parts: { week?: boolean; slots?: boolean; limits?: boolean }) {
@@ -363,7 +425,12 @@ export default function WeekEditPage() {
 
   async function saveSlotRules() {
     if (!week || !slotRulesDraft || savingSection) return;
-    const { requiredSlots, defaultSlotIds, selectableById, requiredById } = slotRulesDraft;
+    const { requiredSlots, defaultSlotIds, selectableById, requiredById, selectionLimitById } = slotRulesDraft;
+    const selectionLimits = slots.map((slot) => selectionLimitById[slot.id] ?? null);
+    if (selectionLimits.some((limit) => limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > MAX_SLOT_SELECTION_LIMIT))) {
+      setMessage("名额上限须为正整数，留空表示不限");
+      return;
+    }
     if (!Number.isInteger(requiredSlots) || requiredSlots < 0 || requiredSlots > 10) {
       setMessage("必选时段数需在 0 到 10 之间");
       return;
@@ -391,8 +458,10 @@ export default function WeekEditPage() {
         p_slot_ids: slots.map((slot) => slot.id),
         p_selectable_flags: slots.map((slot) => selectableById[slot.id] ?? slot.is_selectable),
         p_required_flags: slots.map((slot) => requiredById[slot.id] ?? false),
+        p_selection_limits: selectionLimits,
       });
       if (error || data?.success === false) {
+        if (data?.slotSelectionCounts) setSlotSelectionCounts(data.slotSelectionCounts);
         setMessage(error?.message ?? data?.message ?? "保存排班规则失败");
         return;
       }
@@ -419,7 +488,7 @@ export default function WeekEditPage() {
 
   function toggleSlotRequired(slotId: string) {
     setSlotRulesDraft((current) => {
-      if (!current || !current.selectableById[slotId]) return current;
+      if (!current || !current.selectableById[slotId] || current.selectionLimitById[slotId] != null) return current;
       return { ...current, requiredById: { ...current.requiredById, [slotId]: !current.requiredById[slotId] } };
     });
     setSlotRulesDirty(true);
@@ -515,7 +584,7 @@ export default function WeekEditPage() {
         </div>
         <p>{formatWeekRange(week.start_date, week.end_date)}</p>
       </header>
-      {message ? <div className="toast-pill">{message}</div> : null}
+      {message ? <div className="toast-pill" role="status">{message}</div> : null}
 
       {/* 日期配置 */}
       <section className="admin-section" aria-busy={savingSection === "dates"}>
@@ -569,13 +638,15 @@ export default function WeekEditPage() {
               <h2>时段与排班规则</h2>
               <p>
                 必选时段会在骑手端自动选中且不可取消，计入每天要求的时段数量。
+                可为非必选时段设置本周人数上限，留空不限。
                 <span className="slot-selection-summary" role="status">
                   当前可选 <strong>{selectableSlotCount}</strong> 个时段，必选 <strong>{mandatorySlotCount}</strong> 个时段
                 </span>
               </p>
             </div>
             <button className={`btn-primary btn-sm config-save-button ${!hasSlotRulesChanges ? "config-save-idle" : ""}`} type="button"
-              onClick={() => { if (hasSlotRulesChanges) void saveSlotRules(); else setMessage("暂无改动"); }} disabled={savingSection !== null}>
+              onClick={() => { if (hasSlotRulesChanges) void saveSlotRules(); else setMessage("暂无改动"); }}
+              disabled={savingSection !== null}>
               {savingSection === "rules" ? "保存中..." : "保存排班规则"}
             </button>
           </div>
@@ -602,22 +673,45 @@ export default function WeekEditPage() {
             </div>
           </div>
           {slots.length > 0 ? (
-            <div className="slot-config-grid">
+            <div className="slot-config-grid" ref={attachSlotCapacityWheel}>
               {slots.map((slot) => (
               <div className={`slot-config-item ${!(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) ? "is-unselectable" : ""}`} key={slot.id}>
-                <button
-                  className="slot-config-card-toggle"
-                  type="button"
-                  aria-label={`${slot.name}，切换可选`}
-                  aria-pressed={slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable}
-                  disabled={savingSection !== null}
-                  onClick={() => toggleSlotSelectable(slot.id)}
-                />
                 <div className="slot-config-copy">
                   <strong>{slot.name}</strong>
                   <span>{slot.start_time.slice(0, 5)}-{slot.end_time.slice(0, 5)}</span>
+                  <span>{slotSelectionCounts ? `已选 ${slotSelectionCounts[slot.id] ?? 0} 人` : "已选 —"}</span>
                 </div>
                 <div className="slot-config-actions">
+                  <div className="slot-capacity-control">
+                    <input
+                      aria-label={`${slot.name}本周名额`}
+                      className="clean-input"
+                      type="number"
+                      min={1}
+                      max={MAX_SLOT_SELECTION_LIMIT}
+                      data-slot-capacity-id={slot.id}
+                      placeholder="∞"
+                      value={slotRulesDraft.selectionLimitById[slot.id] ?? ""}
+                      disabled={
+                        savingSection !== null
+                        || !!slotRulesDraft.requiredById[slot.id]
+                        || !(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable)
+                      }
+                      onChange={(event) => {
+                        const limit = event.target.value === "" ? null : event.target.valueAsNumber;
+                        updateSlotSelectionLimit(slot.id, () => limit);
+                      }}
+                    />
+                    <span aria-hidden="true">个</span>
+                    {slotRulesDraft.requiredById[slot.id] && savingSection === null ? (
+                      <button
+                        className="slot-capacity-help"
+                        type="button"
+                        aria-label={`${slot.name}的名额设置说明`}
+                        onClick={() => setMessage("必选时段不设名额上限，请先取消「必选」")}
+                      />
+                    ) : null}
+                  </div>
                   <button
                     className={`slot-policy-toggle ${(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) ? "active" : ""}`}
                     type="button"
@@ -628,10 +722,10 @@ export default function WeekEditPage() {
                     可选
                   </button>
                   <button
-                    className={`slot-policy-toggle ${slotRulesDraft.requiredById[slot.id] ? "active" : ""}`}
+                    className={`slot-policy-toggle slot-required-toggle ${slotRulesDraft.requiredById[slot.id] ? "active" : ""}`}
                     type="button"
                     aria-pressed={slotRulesDraft.requiredById[slot.id] ?? false}
-                    disabled={savingSection !== null || !slot.is_active || !(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable)}
+                    disabled={savingSection !== null || !slot.is_active || !(slotRulesDraft.selectableById[slot.id] ?? slot.is_selectable) || slotRulesDraft.selectionLimitById[slot.id] != null}
                     onClick={() => toggleSlotRequired(slot.id)}
                   >
                     必选
