@@ -421,7 +421,27 @@ test("expired session cookies cannot access protected APIs", async () => {
 
 test("data gateway and legacy XLS endpoint both reject unauthenticated requests", async () => {
   assert.equal((await gateway.GET(request("/api/admin/data/rest/v1/schedule_weeks"), { params: Promise.resolve({ path: ["rest", "v1", "schedule_weeks"] }) })).status, 401);
+  assert.equal((await gateway.GET(request("/api/admin/data/rest/v1/rider_feedback"), { params: Promise.resolve({ path: ["rest", "v1", "rider_feedback"] }) })).status, 401);
   assert.equal((await exportXls(request("/api/export-xls", {}))).status, 401);
+});
+
+test("feedback remains writable by riders and readable by the admin database role", async () => {
+  await db.exec(sqlFile("feedback_admin_read_migration.sql"));
+  await db.exec("set role anon");
+  try {
+    await db.exec("insert into rider_feedback(city, income_satisfaction, management_satisfaction) values ('测试城市', 4, 5)");
+    await assert.rejects(() => query("select id from rider_feedback"), /permission denied/);
+  } finally {
+    await db.exec("reset role");
+  }
+  await db.exec("set role service_role");
+  try {
+    assert.deepEqual(await query("select income_satisfaction, management_satisfaction, rider_name from rider_feedback where city = '测试城市'"), [
+      { income_satisfaction: 4, management_satisfaction: 5, rider_name: null },
+    ]);
+  } finally {
+    await db.exec("reset role");
+  }
 });
 
 test("authenticated gateway forwards only approved paths, replaces credentials, preserves range headers and rejects CSRF", async () => {

@@ -1,0 +1,224 @@
+.demo {
+  --demo-ink: #172b26;
+  --demo-muted: #4e645c;
+  --demo-border: #dce7e2;
+  --demo-accent: #12634c;
+  --demo-tint: #e8f4ee;
+  margin-top: 14px;
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 340px;
+  min-height: 36px;
+  margin: 0 auto 5px;
+}
+
+.caption h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.demo small {
+  color: var(--demo-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.caption small {
+  margin-left: 4px;
+}
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  max-width: 340px;
+  height: clamp(230px, 53dvh, 380px);
+  margin: 0 auto;
+  border: 3px solid #2a4139;
+  border-radius: 24px;
+  padding: 6px 8px;
+  background: #f3f7f5;
+  color: var(--demo-ink);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.screen::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 29%;
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: #8fa29a;
+}
+
+.screenBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.demo button {
+  min-height: 36px;
+  border: 1px solid var(--demo-border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo button:focus-visible {
+  outline-color: var(--demo-accent);
+}
+
+.caption button,
+.screenHeader button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--demo-accent);
+  font-size: 12px;
+}
+
+.screenHeader {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 3px;
+}
+
+.screenHeader button {
+  padding-left: 0;
+}
+
+.demo .week {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+}
+
+.week span {
+  color: var(--demo-accent);
+}
+
+.group + .group {
+  margin-top: 8px;
+}
+
+.team,
+.sheet {
+  margin-top: 4px;
+  border: 1px solid var(--demo-border);
+  border-radius: 9px;
+  padding: 6px;
+  background: #fff;
+}
+
+.team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.team span,
+.empty {
+  display: block;
+  color: var(--demo-muted);
+  font-size: 12px;
+}
+
+.notice {
+  margin-bottom: 6px;
+  border-radius: 6px;
+  padding: 5px 6px;
+  background: var(--demo-tint);
+  color: var(--demo-accent);
+  font-size: 12px;
+}
+
+.riderName {
+  display: block;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--demo-border);
+}
+
+.sectionLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 7px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.slots,
+.days {
+  display: grid;
+  gap: 4px;
+}
+
+.slots {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.days {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.slots button,
+.days button {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  min-width: 0;
+  padding-inline: 1px;
+}
+
+.days button {
+  font-size: 11px;
+}
+
+.days small {
+  font-size: 10px;
+}
+
+.demo button:disabled {
+  cursor: default;
+  background: #f3f7f5;
+  color: var(--demo-muted);
+}
+
+.demo button[aria-pressed="true"] {
+  border-color: var(--demo-accent);
+  background: var(--demo-tint);
+  color: var(--demo-accent);
+}
+
+.demo .save {
+  width: 100%;
+  margin-top: 8px;
+  border-color: var(--demo-accent);
+  background: var(--demo-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.demo .save:disabled {
+  border-color: var(--demo-border);
+  background: #f3f7f5;
+  color: var(--demo-muted);
+}

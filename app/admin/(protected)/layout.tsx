@@ -6,6 +6,7 @@ import { ADMIN_SESSION_COOKIE } from "@/lib/admin-auth-core";
 import { findAdminSession, type AdminSession } from "@/lib/admin-auth";
 import { safeAdminNext } from "@/lib/admin-navigation";
 import AdminSessionGuard from "../AdminSessionGuard";
+import AdminTopBar from "./AdminTopBar";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -25,5 +26,11 @@ export default async function ProtectedAdminLayout({ children }: { children: Rea
     const next = safeAdminNext((await headers()).get("x-admin-return-path"));
     redirect(`/admin/login?next=${encodeURIComponent(next)}`);
   }
-  return <><AdminSessionGuard />{children}</>;
+  return (
+    <>
+      <AdminSessionGuard />
+      <AdminTopBar />
+      {children}
+    </>
+  );
 }

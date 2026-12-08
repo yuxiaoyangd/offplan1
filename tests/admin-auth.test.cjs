@@ -86,6 +86,7 @@ test("admin data gateway allows schedule operations but excludes credentials and
   assert.equal(allow("rest/v1/schedule_weeks", "PATCH"), true);
   assert.equal(allow("rest/v1/riders", "HEAD"), true);
   assert.equal(allow("rest/v1/rpc/import_xls_week", "POST"), true);
+  assert.equal(allow("rest/v1/rpc/submit_specified_schedule", "POST"), true);
   assert.equal(allow("storage/v1/object/xls-templates/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/book.xls", "POST"), true);
   assert.equal(allow("storage/v1/object/xls-templates", "DELETE"), true);
   for (const path of ["rest/v1/admin_sessions", "rest/v1/admin_login_codes", "rest/v1/admin_auth_rate_limits",
@@ -95,4 +96,10 @@ test("admin data gateway allows schedule operations but excludes credentials and
     assert.equal(allow(path, "POST"), false, path);
   }
   assert.equal(allow("rest/v1/rpc/import_xls_week", "GET"), false);
+});
+
+test("admin feedback gateway allows reads only", () => {
+  const path = ["rest", "v1", "rider_feedback"];
+  for (const method of ["GET", "HEAD"]) assert.equal(allowedAdminDataPath(path, method), true);
+  for (const method of ["POST", "PATCH", "PUT", "DELETE"]) assert.equal(allowedAdminDataPath(path, method), false);
 });

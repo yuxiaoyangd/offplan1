@@ -6,12 +6,13 @@ const TABLES = new Set([
 const RPCS = new Set([
   "import_xls_week", "export_xls_week", "bulk_apply_default_slots", "bulk_apply_slot",
   "bulk_set_rider_rest", "bulk_clear_rider_rest", "bulk_clear_rider_schedules",
-  "complete_week_schedules", "clone_week_slots", "save_week_slot_rules",
+  "complete_week_schedules", "clone_week_slots", "save_week_slot_rules", "submit_specified_schedule",
 ]);
 
 export function allowedAdminDataPath(parts: string[], method: string): boolean {
   if (parts.some((part) => !part || !/^[a-zA-Z0-9_.-]+$/.test(part) || part === "." || part === "..")) return false;
   if (parts[0] === "rest" && parts[1] === "v1") {
+    if (parts.length === 3 && parts[2] === "rider_feedback") return method === "GET" || method === "HEAD";
     if (parts.length === 3 && TABLES.has(parts[2])) return ["GET", "HEAD", "POST", "PATCH", "DELETE"].includes(method);
     return parts.length === 4 && parts[2] === "rpc" && RPCS.has(parts[3]) && method === "POST";
   }

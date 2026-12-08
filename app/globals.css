@@ -86,7 +86,6 @@ select:focus-visible,
 .feedback-page { min-height: 100svh; display: block; padding: 76px 16px 92px; background: var(--bg-color); color: var(--text-main); overflow: hidden; }
 .feedback-shell { width: min(100%, 560px); margin: 0 auto; }
 .feedback-topbar { position: fixed; z-index: 20; top: 0; right: 0; left: 0; display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 16px; background: rgba(248, 250, 252, .92); border-bottom: 1px solid var(--border-color); box-shadow: var(--shadow-sm); backdrop-filter: blur(12px); }
-.feedback-back { position: absolute; left: max(16px, calc((100% - 560px) / 2)); display: inline-block; color: var(--text-muted); font-size: 14px; text-decoration: none; }
 .feedback-topbar h1 { margin: 0; color: var(--text-muted); font-size: 14px; font-weight: 600; }
 .feedback-heading { text-align: center; }
 .feedback-mark { width: 48px; height: 48px; margin: 0 auto 14px; display: grid; place-items: center; color: #fff; background: var(--accent-color); border-radius: var(--radius-lg); font-size: 25px; }
@@ -413,12 +412,6 @@ select:focus-visible,
   color: var(--text-muted);
   font-weight: 400;
 }
-
-.admin-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
-.page-header .admin-heading-row h1 { margin: 0; }
-.admin-logout { flex-shrink: 0; padding: 4px 0 4px 8px; border: 0; background: none; color: var(--text-muted); font-size: 13px; line-height: 1.5; white-space: nowrap; cursor: pointer; }
-.admin-logout:hover:not(:disabled) { color: var(--text-main); text-decoration: underline; text-underline-offset: 3px; }
-.admin-logout:disabled { opacity: .5; cursor: default; }
 
 .toast-pill {
   position: fixed;

@@ -1,0 +1,388 @@
+.desktop {
+  display: contents;
+}
+
+.initialLoading {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .desktop {
+    display: none;
+  }
+
+  .initialLoading {
+    display: block;
+  }
+}
+
+.page,
+.dialog {
+  --ink: #172b26;
+  --muted: #4e645c;
+  --line: #dce7e2;
+  --green: #12634c;
+  --soft: #e8f4ee;
+  --surface: #f3f7f5;
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.page {
+  min-height: 100dvh;
+  padding: 12px max(12px, calc((100% - 640px) / 2)) 24px;
+  background: var(--surface);
+}
+
+.page h1 {
+  margin: 0 0 10px;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.page button,
+.dialog button {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 9px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.page button:focus-visible,
+.dialog button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+
+.dialog button:disabled {
+  cursor: default;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.weekHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.weekHeading h1 {
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+}
+
+.page .back {
+  flex-shrink: 0;
+  border-color: transparent;
+  padding-inline: 0 8px;
+  background: transparent;
+  color: var(--green);
+  font-size: 0.8125rem;
+}
+
+.weeks,
+.teamList,
+.card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.weeks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weeks li + li,
+.team + .team {
+  border-top: 1px solid var(--line);
+}
+
+.weeks button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  padding-inline: 11px;
+  background: transparent;
+  text-align: left;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.weeks span {
+  color: var(--green);
+  font-size: 1.15rem;
+}
+
+.group + .group {
+  margin-top: 12px;
+}
+
+.group h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 5px;
+  font-size: 0.9375rem;
+}
+
+.group h2 span,
+.slotsHeading span {
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: #f9eddb;
+  color: #70480d;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.group[data-scheduled="true"] h2 span,
+.slotsHeading span {
+  background: var(--soft);
+  color: var(--green);
+}
+
+.team,
+.card {
+  padding: 6px 8px 8px;
+}
+
+.team h3 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.emptyGroup,
+.notice {
+  margin: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: var(--muted);
+  background: #fff;
+}
+
+.notice {
+  margin-bottom: 8px;
+  color: var(--green);
+  background: var(--soft);
+}
+
+.names {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(70px, 100%), 1fr));
+  gap: 4px;
+}
+
+.names button {
+  min-width: 0;
+  padding-inline: 4px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: min(460px, calc(100% - 16px));
+  max-height: calc(100dvh - 16px);
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0;
+  background: #fff;
+  box-shadow: 0 14px 40px rgb(18 43 34 / 24%);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog::backdrop {
+  background: rgb(18 43 34 / 62%);
+}
+
+.dialogHeading,
+.dialogFooter {
+  flex: none;
+  padding-inline: 10px;
+}
+
+.dialogHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dialogHeading h2 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.dialogHeading button {
+  flex-shrink: 0;
+  border-color: transparent;
+  color: var(--green);
+  font-size: 0.8125rem;
+}
+
+.dialogBody {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px 10px;
+}
+
+.dialog h3 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.dialog p {
+  margin: 2px 0 6px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.slotsHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.slots,
+.restOptions {
+  display: grid;
+  gap: 4px;
+}
+
+.slots {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 4px;
+}
+
+.slots button {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.slots span,
+.restOptions span,
+.restOptions small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.slots span {
+  font-size: 0.75rem;
+}
+
+.restPick {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.restOptions {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 5px;
+}
+
+@media (min-width: 375px) {
+  .restOptions {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+.restOptions button,
+.restCard {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  padding: 4px 1px;
+  text-align: center;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+}
+
+.restCard {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.restOptions span,
+.restOptions small {
+  font-size: 0.625rem;
+  overflow-wrap: anywhere;
+}
+
+.restOptions strong + strong {
+  color: var(--green);
+  font-size: 0.625rem;
+}
+
+.slots button[aria-pressed="true"],
+.restOptions button[aria-pressed="true"],
+.restCard[data-rest-day="true"] {
+  border-color: var(--green);
+  background: var(--soft);
+  color: var(--green);
+}
+
+.dialogFooter {
+  border-top: 1px solid var(--line);
+  padding-block: 6px;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+.actions button:last-child {
+  flex: 1;
+}
+
+.dialog .primary {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+  font-weight: 700;
+}
+
+.dialog .primary:disabled {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.dialog .danger,
+.dialog [role="alert"] {
+  color: #9c2330;
+}

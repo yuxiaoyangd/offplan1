@@ -7,7 +7,8 @@ import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey } from
 import { supabase } from "@/lib/admin-supabase";
 import { buildSlotSelection } from "@/lib/slot-rules";
 import ImportWeekDialog from "./ImportWeekDialog";
-import ContractEndEntry from "./ContractEndEntry";
+import MobileScheduleAdmin, { MobileScheduleLoading, useMobileAdmin } from "./MobileScheduleAdmin";
+import mobileStyles from "./MobileScheduleAdmin.module.css";
 import type {
   ExportXlsData,
   RiderRow,
@@ -120,6 +121,19 @@ async function fetchAllWeekSchedules(weekId: string): Promise<RiderScheduleRow[]
 }
 
 export default function AdminPage() {
+  const mobile = useMobileAdmin();
+  return mobile ? <MobileScheduleAdmin /> : (
+    <>
+      <div className={mobileStyles.desktop}><DesktopAdmin /></div>
+      <main className={`${mobileStyles.page} ${mobileStyles.initialLoading}`}>
+        <h1>排班周</h1>
+        <MobileScheduleLoading />
+      </main>
+    </>
+  );
+}
+
+function DesktopAdmin() {
   const router = useRouter();
   const [weeks, setWeeks] = useState<ScheduleWeekRow[]>([]);
   const [loadingWeeks, setLoadingWeeks] = useState(true);
@@ -134,7 +148,6 @@ export default function AdminPage() {
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [loadedOverviewWeekId, setLoadedOverviewWeekId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [loggingOut, setLoggingOut] = useState(false);
 
   const [selectedRiderIds, setSelectedRiderIds] = useState<Set<string>>(() => new Set());
   const [quickFilter, setQuickFilter] = useState<QuickFilterKey | null>(null);
@@ -1082,19 +1095,6 @@ export default function AdminPage() {
     };
   }, [activeWeek]);
 
-  async function handleLogout() {
-    if (loggingOut) return;
-    setLoggingOut(true);
-    try {
-      const response = await fetch("/api/admin/auth/logout", { method: "POST" });
-      if (!response.ok) throw new Error();
-      window.location.replace("/admin/login");
-    } catch {
-      setMessage("退出失败，请稍后重试");
-      setLoggingOut(false);
-    }
-  }
-
   async function saveWeek(week: ScheduleWeekRow) {
     if (!week.start_date || !week.end_date) { setMessage("请完整填写起止日期。"); return; }
     setSavingWeekId(week.id);
@@ -1345,15 +1345,6 @@ export default function AdminPage() {
           </div>
         </div>
       ) : null}
-      <header className="page-header">
-        <div className="admin-heading-row">
-          <h1>后台管理</h1>
-          <button className="admin-logout" type="button" disabled={loggingOut} onClick={() => void handleLogout()}>
-            {loggingOut ? "退出中…" : "退出登录"}
-          </button>
-        </div>
-        <p>排班周管理 · 排班总览 <ContractEndEntry /></p>
-      </header>
       {message ? <div className="toast-pill">{message}</div> : null}
 
       {/* 排班周配置 */}

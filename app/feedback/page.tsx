@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { FormEvent, useRef, useState } from "react";
 
 export default function FeedbackPage() {
@@ -49,14 +48,12 @@ export default function FeedbackPage() {
     <main className="feedback-page">
       <div className="feedback-shell">
         <div className="feedback-topbar">
-          <Link className="feedback-back" href="/">‹ 返回首页</Link>
           <h1>骑手投诉或建议</h1>
         </div>
         {submitted ? (
           <section className="feedback-success">
             <h2>感谢你的反馈</h2>
             <p>我们已经收到你的建议，会认真查看并持续改进。</p>
-            <Link className="feedback-primary-button" href="/">返回首页</Link>
           </section>
         ) : (
           <form ref={formRef} className="feedback-form" onSubmit={handleSubmit}>

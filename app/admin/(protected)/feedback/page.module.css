@@ -1,0 +1,126 @@
+.page {
+  width: min(calc(100% - 32px), 1180px);
+  margin-inline: auto;
+  padding-block: 28px 64px;
+}
+
+.page h1 {
+  margin: 0 0 24px;
+  font-size: 28px;
+}
+
+.page h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 24px;
+}
+
+.summary > div,
+.details {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+}
+
+.summary > div {
+  padding: 16px;
+}
+
+.summary dt,
+.summary small,
+.detailsHeading span,
+.details p,
+.pagination {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.summary dd {
+  margin: 6px 0 0;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.details {
+  padding: clamp(14px, 3vw, 24px);
+}
+
+.detailsHeading,
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.detailsHeading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: top;
+}
+
+.table th {
+  background: var(--bg-color);
+  white-space: nowrap;
+}
+
+.table time {
+  white-space: nowrap;
+}
+
+.table td:last-child {
+  min-width: 160px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pagination {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.pagination button,
+.retry {
+  padding: 7px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.pagination button:hover:not(:disabled),
+.retry:hover {
+  background: var(--bg-color);
+}
+
+.pagination button:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.retry {
+  margin-top: 12px;
+}

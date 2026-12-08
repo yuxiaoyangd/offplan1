@@ -1,0 +1,214 @@
+.header {
+  background: var(--card-bg);
+  box-shadow: 0 1px 0 rgb(15 23 42 / 8%);
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-content: center;
+  align-items: baseline;
+  column-gap: clamp(12px, 3vw, 40px);
+  width: min(calc(100% - 32px), 1680px);
+  min-height: 64px;
+  margin-inline: auto;
+}
+
+.navLink,
+.action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.brand {
+  color: var(--text-main);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.055em;
+}
+
+.nav {
+  display: flex;
+  align-items: baseline;
+  gap: clamp(8px, 2vw, 24px);
+}
+
+.navLink,
+.action {
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.navLink {
+  position: relative;
+}
+
+a.navLink::after {
+  position: absolute;
+  inset: auto 0 4px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-color);
+  content: "";
+  transform: scaleX(0);
+  transition: transform 160ms ease;
+}
+
+a.navLink:hover,
+.navLink[aria-current="page"] {
+  color: var(--text-main);
+}
+
+a.navLink:hover::after,
+a.navLink:focus-visible::after,
+.navLink[aria-current="page"]::after {
+  transform: scaleX(1);
+}
+
+.actions {
+  display: flex;
+  justify-self: end;
+  align-items: center;
+  gap: 4px;
+}
+
+.action {
+  gap: 6px;
+  padding-inline: 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.action:hover:not(:disabled) {
+  background: var(--bg-color);
+  color: var(--text-main);
+}
+
+.action:disabled,
+.confirmActions button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.bell {
+  flex: none;
+}
+
+.unread {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--danger-strong);
+}
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: min(540px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  background: var(--card-bg);
+  color: var(--text-main);
+  box-shadow: var(--shadow-modal);
+}
+
+.dialog::backdrop {
+  background: rgb(15 23 42 / 48%);
+}
+
+.dialogHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -8px 0 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.dialogHeading .action {
+  flex: none;
+}
+
+.dialog p {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.date {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.confirm {
+  width: min(380px, calc(100% - 32px));
+}
+
+.confirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.confirmActions button {
+  min-height: 40px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondary {
+  background: var(--card-bg);
+  color: var(--text-main);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.confirmActions .primary {
+  border-color: var(--danger-text);
+  background: var(--danger-text);
+  color: #fff;
+}
+
+.dialog .error {
+  color: var(--danger-text);
+}
+
+@media (max-width: 767px) {
+  .header {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navLink,
+  a.navLink::after,
+  .action {
+    transition: none;
+  }
+}

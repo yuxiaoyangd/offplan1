@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { supabase } from "@/lib/admin-supabase";
 import { DEFAULT_CONTRACT_END_REASONS, validContractEndReasons, type ContractEndFormRow, type ContractEndReasonOption, type SelectedContractEndReason } from "@/lib/contract-end";
 import styles from "./page.module.css";
@@ -327,7 +326,6 @@ export default function ContractEndAdminPage() {
   return (
     <main className={styles.page}>
       <header className={styles.header}>
-        <Link className={styles.backLink} href="/admin">← 返回后台管理</Link>
         <div className={styles.headerRow}>
           <div>
             <h1>断签统计</h1>
