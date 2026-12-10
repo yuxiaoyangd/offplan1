@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey } from "@/lib/date";
 import { calculateRestQuotas, MAX_TEAM_DAILY_REST } from "@/lib/rest-quota";
 import { supabase } from "@/lib/admin-supabase";
+import WeekSlotAttendance from "../WeekSlotAttendance";
 import type {
   RiderRow,
   RiderScheduleRow,
@@ -59,12 +60,14 @@ export default function WeekEditPage() {
 
   const [week, setWeek] = useState<ScheduleWeekRow | null>(null);
   const [dateDraft, setDateDraft] = useState<DateDraft | null>(null);
+  const [attendanceChoice, setAttendanceChoice] = useState("");
   const [slotRulesDraft, setSlotRulesDraft] = useState<SlotRulesDraft | null>(null);
   const [dateDirty, setDateDirty] = useState(false);
   const [slotRulesDirty, setSlotRulesDirty] = useState(false);
   const [savingSection, setSavingSection] = useState<"dates" | "rules" | "limits" | null>(null);
   const [loading, setLoading] = useState(true);
   const [slots, setSlots] = useState<TimeSlotRow[]>([]);
+  const [hasImportedSlots, setHasImportedSlots] = useState(false);
   const [slotSelectionCounts, setSlotSelectionCounts] = useState<Record<string, number> | null>(null);
   const [teams, setTeams] = useState<ScheduleTeamRow[]>([]);
   const [riders, setRiders] = useState<RiderRow[]>([]);
@@ -123,6 +126,10 @@ export default function WeekEditPage() {
     return buildDaysFromRange(week.start_date, week.end_date);
   }, [week]);
 
+  const attendanceSlots = useMemo(() => slots.map((slot) => ({
+    name: slot.name, startTime: slot.start_time, endTime: slot.end_time,
+  })), [slots]);
+
   const hasDateChanges = !!week && !!dateDraft && (
     dateDraft.name !== week.name ||
     dateDraft.start_date !== week.start_date ||
@@ -130,6 +137,8 @@ export default function WeekEditPage() {
     dateDraft.is_active !== week.is_active ||
     dateDraft.show_feedback_entry !== (week.show_feedback_entry ?? false)
   );
+  const hasAttendanceChanges = attendanceChoice !== "" && (attendanceChoice !== "hidden" || !!week?.slot_attendance_standard);
+  const hasConfigChanges = hasDateChanges || hasAttendanceChanges;
   const hasSlotRulesChanges = !!week && !!slotRulesDraft && (
     slotRulesDraft.requiredSlots !== (week.required_slots ?? 1) ||
     slotRulesDraft.defaultSlotIds.length !== (week.default_slot_ids ?? []).length ||
@@ -145,7 +154,7 @@ export default function WeekEditPage() {
     return (limits[key] ?? getDefaultLimit(day.key)) !== (savedLimits[key] ?? getDefaultLimit(day.key));
   }));
   const unsavedSections = [
-    hasDateChanges ? "日期配置" : null,
+    hasConfigChanges ? "排班配置" : null,
     hasSlotRulesChanges ? "时段与排班规则" : null,
     hasLimitChanges ? "小队排休名额" : null,
   ].filter(Boolean).join("、");
@@ -197,7 +206,7 @@ export default function WeekEditPage() {
     async function load() {
       setLoading(true);
       const { data: weekData } = await supabase.from("schedule_weeks").select("*").eq("id", weekId).maybeSingle();
-      const [slotsRes, teamsRes, limitsRes, ridersRes, schedulesRes, slotCountsRes] = await Promise.all([
+      const [slotsRes, teamsRes, limitsRes, ridersRes, schedulesRes, slotCountsRes, importRes] = await Promise.all([
         supabase.from("time_slots").select("*").eq("week_id", weekId).order("sort_order"),
         supabase.from("schedule_teams").select("*").eq("week_id", weekId).order("name"),
         weekData
@@ -206,13 +215,16 @@ export default function WeekEditPage() {
         supabase.from("riders").select("*").eq("week_id", weekId),
         supabase.from("rider_schedules").select("*").eq("week_id", weekId).is("slot_id", null),
         supabase.rpc("get_week_slot_selection_counts", { p_week_id: weekId }),
+        supabase.from("week_import_snapshots").select("week_id").eq("week_id", weekId).maybeSingle(),
       ]);
       setWeek(weekData ?? null);
       setDateDraft(weekData ? makeDateDraft(weekData) : null);
+      setAttendanceChoice("");
       setSlotRulesDraft(weekData ? makeSlotRulesDraft(weekData, slotsRes.data ?? []) : null);
       setDateDirty(false);
       setSlotRulesDirty(false);
       setSlots(slotsRes.data ?? []);
+      setHasImportedSlots(Boolean(importRes.data));
       setSlotSelectionCounts(slotCountsRes.error ? null : slotCountsRes.data ?? {});
       setTeams(teamsRes.data ?? []);
       setRiders(ridersRes.data ?? []);
@@ -397,11 +409,28 @@ export default function WeekEditPage() {
     setMessage(null);
     setSavingSection("dates");
     try {
-      const { error } = await supabase.from("schedule_weeks").update(dateDraft).eq("id", weekId);
-      if (error) { setMessage(error.message); return; }
-      if (await finishSettingsWrite({ week: true }, "日期配置已保存")) setDateDirty(false);
+      if (hasAttendanceChanges) {
+        const { data, error } = await supabase.rpc("save_week_slot_attendance_standard", {
+          p_week_id: weekId,
+          p_standard_id: attendanceChoice === "hidden" ? null : attendanceChoice,
+          ...(hasDateChanges ? { p_week_config: dateDraft } : {}),
+        });
+        if (error) { setMessage(error.message); return; }
+        setWeek((current) => current && {
+          ...current,
+          ...(hasDateChanges ? dateDraft : {}),
+          slot_attendance_standard: data,
+        });
+      } else {
+        const { data, error } = await supabase.from("schedule_weeks").update(dateDraft).eq("id", weekId).select("*").single();
+        if (error) { setMessage(error.message); return; }
+        setWeek(data);
+      }
+      setAttendanceChoice("");
+      setDateDirty(false);
+      setMessage("配置已保存");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "保存日期配置失败");
+      setMessage(error instanceof Error ? error.message : "保存配置失败");
     } finally {
       setSavingSection(null);
     }
@@ -593,9 +622,9 @@ export default function WeekEditPage() {
             <h2>日期配置</h2>
             <p>排班周基本信息</p>
           </div>
-          <button className={`btn-primary btn-sm config-save-button ${!hasDateChanges ? "config-save-idle" : ""}`} type="button"
-            onClick={() => { if (hasDateChanges) void saveWeek(); else setMessage("暂无改动"); }} disabled={savingSection !== null}>
-            {savingSection === "dates" ? "保存中..." : "保存日期配置"}
+          <button className={`btn-primary btn-sm config-save-button ${!hasConfigChanges ? "config-save-idle" : ""}`} type="button"
+            onClick={() => { if (hasConfigChanges) void saveWeek(); else setMessage("暂无改动"); }} disabled={savingSection !== null}>
+            {savingSection === "dates" ? "保存中..." : "保存配置"}
           </button>
         </div>
         <div className="week-basics-grid">
@@ -619,15 +648,22 @@ export default function WeekEditPage() {
               onChange={(e) => { setDateDraft((cur) => cur ? { ...cur, is_active: e.target.checked } : null); setDateDirty(true); }} />
             发布此周
           </label>
-          <label className="switch-label feedback-entry-setting">
-            <input type="checkbox" checked={dateDraft.show_feedback_entry} disabled={savingSection !== null}
-              onChange={(e) => { setDateDraft((cur) => cur ? { ...cur, show_feedback_entry: e.target.checked } : null); setDateDirty(true); }} />
-            显示投诉或建议入口
-            <button className="config-info-wrap" type="button" aria-label="查看骑手提交成功页面示例"
-              onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowFeedbackPreview(true); }}>
-              <span className="config-info-icon" aria-hidden="true">i</span>
-            </button>
-          </label>
+          <div className="week-display-settings">
+            <label className="switch-label feedback-entry-setting">
+              <input type="checkbox" checked={dateDraft.show_feedback_entry} disabled={savingSection !== null}
+                onChange={(e) => { setDateDraft((cur) => cur ? { ...cur, show_feedback_entry: e.target.checked } : null); setDateDirty(true); }} />
+              显示投诉或建议入口
+              <button className="config-info-wrap" type="button" aria-label="查看骑手提交成功页面示例"
+                onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowFeedbackPreview(true); }}>
+                <span className="config-info-icon" aria-hidden="true">i</span>
+              </button>
+            </label>
+            {hasImportedSlots && slots.length > 0 && (
+              <WeekSlotAttendance key={week.id} slots={attendanceSlots}
+                current={week.slot_attendance_standard ?? null} choice={attendanceChoice}
+                onChoiceChange={setAttendanceChoice} disabled={savingSection !== null} labelAsPlaceholder />
+            )}
+          </div>
         </div>
       </section>
 

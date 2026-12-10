@@ -90,15 +90,18 @@ export default function AdminTopBar() {
           >
             骑手反馈
           </Link>
+          <Link className={styles.navLink} href="/admin/slot-attendance"
+            aria-current={pathname === "/admin/slot-attendance" ? "page" : undefined}>
+            时段达成明细
+          </Link>
         </nav>
         <div className={styles.actions}>
-          <button className={styles.action} type="button" aria-haspopup="dialog"
-            aria-label={unread ? "更新公告，有未读更新" : undefined} onClick={openAnnouncement}>
+          <button className={`${styles.action} ${styles.bellButton}`} type="button" aria-haspopup="dialog"
+            aria-label={unread ? "更新公告，有未读更新" : "更新公告"} title="更新公告" onClick={openAnnouncement}>
             <svg className={styles.bell} width="16" height="16" viewBox="0 0 24 24" fill="none"
               stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
             </svg>
-            更新公告
             {unread && <span className={styles.unread} aria-hidden="true" />}
           </button>
           <button className={styles.action} type="button" aria-haspopup="dialog" disabled={loggingOut} onClick={openLogout}>

@@ -1,0 +1,353 @@
+.page {
+  width: min(calc(100% - 32px), 960px);
+  padding: 16px 0 32px;
+}
+
+.page :global(.page-header) {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+}
+
+.page :global(.page-header-back-row) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.page :global(.page-header-back-row) a {
+  text-decoration: none;
+}
+
+.page :global(.page-header) h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.page :global(.admin-section) {
+  margin-bottom: 14px;
+  padding: 16px 20px;
+  border-radius: var(--radius-md);
+}
+
+.page :global(.section-header) {
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+}
+
+.page :global(.section-header) h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.page :global(.btn-primary),
+.page :global(.btn-secondary),
+.page :global(.btn-ghost) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-height: 34px;
+  padding: 5px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.page :global(.btn-sm) {
+  min-height: 30px;
+  padding: 4px 11px;
+  font-size: 12px;
+}
+
+.page :global(.btn-secondary) {
+  border: 1px solid var(--border-color);
+}
+
+.error,
+.notice {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.error {
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.notice {
+  border: 1px solid var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-text);
+  font-weight: 500;
+}
+
+.statusText {
+  margin: 0;
+  padding: 20px 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.editor {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.editor legend {
+  width: 100%;
+  margin: 0;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-main);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.editor > :global(.config-field) {
+  grid-template-columns: auto minmax(0, 320px);
+  align-items: center;
+  gap: 10px;
+  width: auto;
+}
+
+.editor > :global(.config-field) > span {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.editor :global(.clean-input) {
+  min-height: 32px;
+  height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.editor :global(.clean-input)::placeholder {
+  color: var(--text-subtle);
+}
+
+.editor :global(.clean-input):focus {
+  background: var(--card-bg);
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.14);
+}
+
+.rows {
+  display: grid;
+  gap: 0;
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  overflow: hidden;
+}
+
+.rule {
+  display: grid;
+  grid-template-columns: minmax(130px, 1.5fr) repeat(4, minmax(76px, 1fr)) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--card-bg);
+}
+
+.rule:first-child {
+  padding-top: 8px;
+}
+
+.rule:last-child {
+  border-bottom: 0;
+}
+
+.rule:hover {
+  background: var(--bg-color);
+}
+
+.rule label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.rule:not(:first-child) label {
+  gap: 0;
+  font-size: 0;
+  line-height: 0;
+}
+
+.rule input {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rule button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor > .actions {
+  justify-self: stretch;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.standards {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.standards li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-color);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.standards li:hover {
+  border-color: var(--border-strong);
+  background: var(--card-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.standards li > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.standards li strong {
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.standards li span {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding-top: 14px;
+  }
+
+  .page :global(.admin-section) {
+    padding: 14px;
+  }
+
+  .editor > :global(.config-field) {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .rows {
+    gap: 8px;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+  }
+
+  .rule {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-color);
+  }
+
+  .rule:first-child {
+    padding-top: 10px;
+  }
+
+  .rule:last-child {
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .rule:not(:first-child) label {
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
+  .rule label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .rule button {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+
+  .standards li {
+    padding: 12px;
+  }
+
+  .standards li .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .standards li {
+    transition: none;
+  }
+}

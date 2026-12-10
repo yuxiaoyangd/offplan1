@@ -1248,14 +1248,16 @@ function DesktopAdmin() {
         <ImportWeekDialog
           week={importWeek}
           onClose={() => setImportWeek(null)}
-          onImported={(importMessage) => {
+          onImported={(importMessage, attendance) => {
             setMessage(importMessage);
             setImportedWeekIds((current) => new Set(current).add(importWeek.id));
+            setWeeks((current) => current.map((week) => week.id === importWeek.id
+              ? { ...week, slot_attendance_standard: attendance } : week));
             setImportWeek(null);
             if (activeWeek?.id === importWeek.id) {
               setOverviewLoading(true);
               setLoadedOverviewWeekId(null);
-              setActiveWeek({ ...activeWeek });
+              setActiveWeek({ ...activeWeek, slot_attendance_standard: attendance });
             }
           }}
         />

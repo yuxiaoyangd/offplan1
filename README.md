@@ -59,6 +59,7 @@ CLOUD_RUN_XLS_EXPORT_KEY=可选，启用 Cloud Run 共享密钥后填写
 - 为避免“套用未开启时段”后自动补入多余时段，随后执行 `supabase/complete_week_schedules_count_admin_slots_migration.sql`；此脚本只替换自动补全函数，不清理现有数据。
 - 启用“必选时段”功能时，最后执行 `supabase/required_slots_migration.sql`；此脚本保留已有数据，现有时段的“必选”默认关闭。前端更新前先执行该脚本，之后不要再执行上述旧版排班迁移。
 - 启用“本周名额”时，请在“必选时段”迁移之后、部署新版前端之前执行 `supabase/slot_selection_limits_migration.sql`。脚本可重复执行并保留已有排班和名额配置，原有未设置上限的时段默认为不限。
+- 启用“时段达成明细”时，新旧数据库均须在部署新版前端前执行 `supabase/slot_attendance_standards_migration.sql`。首次执行会加入两套六安标准，重复执行会保留已有标准和排班周配置。选择骑手时段意愿文档后，可在导入界面底部选择起止时间匹配的标准，随排班数据一起导入。“编辑配置”使用“保存配置”统一保存日期、反馈入口和时段标准。保存到排班周的是独立副本，后续修改标准只影响之后的选择。
 
 ## 5. 当前 MVP 约束
 

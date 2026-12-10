@@ -2,12 +2,13 @@
 const TABLES = new Set([
   "schedule_weeks", "schedule_teams", "time_slots", "riders", "rest_day_limits",
   "rider_schedules", "week_import_snapshots", "contract_end_forms", "contract_end_submissions",
+  "slot_attendance_standards",
 ]);
 const RPCS = new Set([
-  "import_xls_week", "export_xls_week", "bulk_apply_default_slots", "bulk_apply_slot",
+  "import_xls_week", "import_xls_week_with_attendance", "export_xls_week", "bulk_apply_default_slots", "bulk_apply_slot",
   "bulk_set_rider_rest", "bulk_clear_rider_rest", "bulk_clear_rider_schedules",
   "complete_week_schedules", "clone_week_slots", "save_week_slot_rules", "submit_specified_schedule",
-  "get_week_slot_selection_counts",
+  "get_week_slot_selection_counts", "save_week_slot_attendance_standard",
 ]);
 
 export function allowedAdminDataPath(parts: string[], method: string): boolean {

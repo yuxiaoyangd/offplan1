@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { parseRiderTeamFile, parseXlsFile, validateRiderTeamFile } from "@/lib/xls";
 import { supabase } from "@/lib/admin-supabase";
+import WeekSlotAttendance from "./WeekSlotAttendance";
 import type {
   RiderTeamFileData,
   RiderTeamValidation,
   ScheduleWeekRow,
+  SlotAttendanceSnapshot,
   XlsData,
 } from "@/lib/types";
 
@@ -35,7 +37,7 @@ function createOriginalFilePath(weekId: string, fileName: string): string {
 type ImportWeekDialogProps = {
   week: ScheduleWeekRow;
   onClose: () => void;
-  onImported: (message: string) => void;
+  onImported: (message: string, attendance: SlotAttendanceSnapshot | null) => void;
 };
 
 function ValidationDetails({ validation }: { validation: RiderTeamValidation }) {
@@ -80,6 +82,8 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
   const [teamFile, setTeamFile] = useState<ParsedFile<RiderTeamFileData> | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [attendanceChoice, setAttendanceChoice] = useState("");
+  const preferenceRequest = useRef(0);
 
   const validation = useMemo(
     () => preferenceFile && teamFile
@@ -102,13 +106,17 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
 
   async function readPreferenceFile(file: File | undefined) {
     if (!file) return;
+    const request = ++preferenceRequest.current;
     setParseError(null);
+    setPreferenceFile(null);
+    setAttendanceChoice("");
     try {
       const data = parseXlsFile(await file.arrayBuffer());
-      setPreferenceFile({ fileName: file.name, file, data });
+      if (request === preferenceRequest.current) setPreferenceFile({ fileName: file.name, file, data });
     } catch (error) {
-      setPreferenceFile(null);
-      setParseError(error instanceof Error ? error.message : "无法解析时段意愿文档");
+      if (request === preferenceRequest.current) {
+        setParseError(error instanceof Error ? error.message : "无法解析时段意愿文档");
+      }
     }
   }
 
@@ -130,18 +138,8 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
     setParseError(null);
 
     const originalFilePath = createOriginalFilePath(week.id, preferenceFile.fileName);
-    let uploadedFilePath: string | null = null;
-    let dataImported = false;
 
     try {
-      const { data: previousSnapshot, error: previousSnapshotError } = await supabase
-        .from("week_import_snapshots")
-        .select("original_file_path")
-        .eq("week_id", week.id)
-        .maybeSingle();
-
-      if (previousSnapshotError) throw previousSnapshotError;
-
       const { error: uploadError } = await supabase.storage
         .from(XLS_TEMPLATE_BUCKET)
         .upload(originalFilePath, preferenceFile.file, {
@@ -152,52 +150,39 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
       if (uploadError) {
         throw new Error(`原始文件保存失败：${uploadError.message}`);
       }
-      uploadedFilePath = originalFilePath;
-
       const payload = {
         ...preferenceFile.data,
         teams: teamFile?.data.teams ?? [],
         riderTeams: teamFile?.data.assignments ?? [],
       };
-      const { data, error } = await supabase.rpc("import_xls_week", {
+      const { data, error, status } = await supabase.rpc("import_xls_week_with_attendance", {
         p_week_id: week.id,
         p_data: payload,
+        p_original_file_path: originalFilePath,
+        p_original_file_name: preferenceFile.fileName,
+        p_standard_id: attendanceChoice && attendanceChoice !== "hidden" ? attendanceChoice : null,
+        p_update_standard: attendanceChoice !== "",
       });
 
-      if (error) throw error;
-      dataImported = true;
+      if (error) {
+        // A timeout or gateway failure may occur after the database has committed.
+        if (status >= 400 && status < 500) {
+          await supabase.storage.from(XLS_TEMPLATE_BUCKET).remove([originalFilePath]);
+        }
+        throw new Error(error.message);
+      }
 
-      const { error: snapshotUpdateError } = await supabase
-        .from("week_import_snapshots")
-        .update({
-          original_file_path: originalFilePath,
-          original_file_name: preferenceFile.fileName,
-        })
-        .eq("week_id", week.id);
-
-      if (snapshotUpdateError) throw snapshotUpdateError;
-
-      const previousFilePath = typeof previousSnapshot?.original_file_path === "string"
-        ? previousSnapshot.original_file_path
-        : null;
+      const previousFilePath = data?.previousOriginalFilePath;
       if (previousFilePath && previousFilePath !== originalFilePath) {
         await supabase.storage.from(XLS_TEMPLATE_BUCKET).remove([previousFilePath]);
       }
 
-      uploadedFilePath = null;
       const teamCount = Number(data?.teamCount ?? (teamFile?.data.teams.length || 1));
       const riderCount = Number(data?.riderCount ?? preferenceFile.data.riders.length);
-      onImported(`导入成功：${riderCount} 名骑手，${teamCount} 个小队`);
+      onImported(`导入成功：${riderCount} 名骑手，${teamCount} 个小队`, data?.slotAttendance ?? null);
     } catch (error) {
       console.error("Importing schedule workbook failed", error);
-      if (uploadedFilePath) {
-        await supabase.storage.from(XLS_TEMPLATE_BUCKET).remove([uploadedFilePath]);
-      }
-      if (dataImported) {
-        setParseError("排班数据已导入，但原始文件保存失败，请重新导入一次。");
-      } else {
-        setParseError(error instanceof Error ? error.message : "导入失败，请稍后重试");
-      }
+      setParseError(error instanceof Error ? error.message : "导入失败，请稍后重试");
     } finally {
       setImporting(false);
     }
@@ -227,7 +212,8 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
               ) : null}
             </span>
             <span className="file-command">{preferenceFile ? "重新选择" : "选择文件"}</span>
-            <input type="file" accept=".xls,.xlsx" onChange={(event) => void readPreferenceFile(event.target.files?.[0])} />
+            <input type="file" accept=".xls,.xlsx" disabled={importing}
+              onChange={(event) => void readPreferenceFile(event.target.files?.[0])} />
           </label>
 
           <label className={teamFile ? "import-file-row file-ready" : "import-file-row"}>
@@ -240,7 +226,8 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
               ) : null}
             </span>
             <span className="file-command">{teamFile ? "重新选择" : "选择文件"}</span>
-            <input type="file" accept=".xls,.xlsx" onChange={(event) => void readTeamFile(event.target.files?.[0])} />
+            <input type="file" accept=".xls,.xlsx" disabled={importing}
+              onChange={(event) => void readTeamFile(event.target.files?.[0])} />
           </label>
         </div>
 
@@ -260,6 +247,11 @@ export default function ImportWeekDialog({ week, onClose, onImported }: ImportWe
           </div>
         ) : null}
         {parseError ? <div className="import-validation validation-error">{parseError}</div> : null}
+
+        <div className="import-attendance-setting">
+          <WeekSlotAttendance slots={preferenceFile?.data.slots ?? []} current={week.slot_attendance_standard ?? null}
+            choice={attendanceChoice} onChoiceChange={setAttendanceChoice} disabled={importing || !dateRangeMatches} />
+        </div>
 
         <footer className="import-dialog-actions">
           <span>{teamFile ? "两份名单必须完全一致" : "将按单小队模式导入"}</span>

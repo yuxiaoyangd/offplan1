@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/admin-supabase";
 import { buildDaysFromRange, formatDateKey, formatWeekRange, getWeekdayLabel, parseDateKey } from "@/lib/date";
 import { buildSlotSelection } from "@/lib/slot-rules";
@@ -128,7 +129,12 @@ export default function MobileScheduleAdmin() {
           <button className={styles.back} type="button" onClick={() => openWeek(null)}>‹ 排班周</button>
           <h1>{weekName(week)}</h1>
         </div>
-      ) : <h1>排班周</h1>}
+      ) : (
+        <div className={styles.weekHeading}>
+          <h1>排班周</h1>
+          <Link className="btn-ghost btn-sm" href="/admin/slot-attendance">时段达成明细</Link>
+        </div>
+      )}
       {notice && <p className={styles.notice} role="status">{notice}</p>}
       {error ? (
         <div className={styles.card}>

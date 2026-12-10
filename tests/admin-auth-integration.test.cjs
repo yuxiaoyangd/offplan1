@@ -102,6 +102,7 @@ before(async () => {
     await db.exec(sqlFile(file));
   }
   await db.exec(sqlFile("admin_auth_migration.sql"));
+  await db.exec(sqlFile("slot_attendance_standards_migration.sql"));
 });
 
 beforeEach(async () => {
@@ -278,6 +279,86 @@ test("backend role can still create weeks and import/export templates after perm
     assert.deepEqual(exported.header, payload.snapshot.header);
     assert.deepEqual(exported.rows, payload.snapshot.rows);
   } finally { await db.exec("reset role"); }
+});
+
+test("only matching imported weeks can publish a private attendance standard snapshot", async () => {
+  const { unmatchedAttendanceSlots, indexSlotAttendanceRules, slotTimeKey } = load("lib/slot-attendance.ts");
+  const [{ id: week }] = await query("insert into schedule_weeks(start_date,end_date) values ('2027-02-01','2027-02-07') returning id");
+  let snapshot;
+  let standardId;
+  await db.exec("set role service_role");
+  try {
+    const standards = await query("select id,name,rules from slot_attendance_standards");
+    assert.equal(standards.length, 2);
+    const core = standards.find((row) => row.name.startsWith("同城核心"));
+    const oneToOne = standards.find((row) => row.name.startsWith("一对一"));
+    assert.equal(core.rules.length, 9);
+    assert.equal(oneToOne.rules.length, 9);
+    standardId = oneToOne.id;
+    await assert.rejects(rpc("save_week_slot_attendance_standard", [week, standardId]), /请先导入排班数据/);
+    assert.equal(slotTimeKey("7:00", "10:30"), slotTimeKey("07:00:00", "10:30:00"));
+    const slots = [
+      { name: "午高峰", startTime: "10:30", endTime: "13:30", sortOrder: 1 },
+      { name: "夜宵2", startTime: "22:00", endTime: "00:00", sortOrder: 2 },
+      { name: "夜宵3", startTime: "00:00", endTime: "03:00", sortOrder: 3 },
+      { name: "凌晨班", startTime: "03:00", endTime: "07:00", sortOrder: 4 },
+    ];
+    assert.deepEqual(unmatchedAttendanceSlots(slots, core.rules).map((slot) => slot.name), ["夜宵3", "凌晨班"]);
+    assert.deepEqual(unmatchedAttendanceSlots(slots, oneToOne.rules), []);
+    const payload = {
+      weekStart: "2027-02-01", weekEnd: "2027-02-07", teams: [], riderTeams: [], slots,
+      entries: [{ riderId: "attendance-rider", riderName: "骑手", date: "20270201", selections: [1, 0, 0, 0] }],
+      snapshot: { header: ["骑手ID", "姓名", "日期", ...slots.map((slot) => slot.name)], rows: [["attendance-rider", "骑手", "20270201", "1", "0", "0", "0"]] },
+      baseColumnCount: 3, slotLabels: slots.map((slot) => slot.name), slotColumnIndexes: [3, 4, 5, 6],
+    };
+    const originalPath = `${week}/unconfigured.xlsx`;
+    await assert.rejects(rpc("import_xls_week_with_attendance", [week, payload, originalPath, "首次导入.xlsx", core.id, true]), /夜宵3、凌晨班/);
+    assert.deepEqual(await query("select week_id from week_import_snapshots where week_id=$1", [week]), []);
+    assert.deepEqual(await query("select id from time_slots where week_id=$1", [week]), []);
+
+    const unconfigured = await rpc("import_xls_week_with_attendance", [week, payload, originalPath, "首次导入.xlsx"]);
+    assert.equal(unconfigured.success, true);
+    assert.equal(unconfigured.slotAttendance, null);
+    const config = { name: "联合保存", start_date: "2027-02-01", end_date: "2027-02-07", is_active: false, show_feedback_entry: true };
+    await assert.rejects(rpc("save_week_slot_attendance_standard", [week, core.id, config]), /夜宵3、凌晨班/);
+    const [initial] = await query("select name,is_active,show_feedback_entry,slot_attendance_standard from schedule_weeks where id=$1", [week]);
+    assert.deepEqual(initial, { name: "", is_active: true, show_feedback_entry: false, slot_attendance_standard: null });
+
+    const configuredPath = `${week}/configured.xlsx`;
+    const configured = await rpc("import_xls_week_with_attendance", [week, payload, configuredPath, "选用标准.xlsx", standardId, true]);
+    assert.equal(configured.previousOriginalFilePath, originalPath);
+    assert.deepEqual(configured.slotAttendance, { name: oneToOne.name, rules: oneToOne.rules });
+    assert.deepEqual(await query("select original_file_path,original_file_name from week_import_snapshots where week_id=$1", [week]),
+      [{ original_file_path: configuredPath, original_file_name: "选用标准.xlsx" }]);
+    snapshot = await rpc("save_week_slot_attendance_standard", [week, standardId, config]);
+    assert.deepEqual(snapshot, { name: oneToOne.name, rules: oneToOne.rules });
+    const [saved] = await query("select name,start_date::text,end_date::text,is_active,show_feedback_entry from schedule_weeks where id=$1", [week]);
+    assert.deepEqual(saved, config);
+    const matched = indexSlotAttendanceRules(snapshot.rules);
+    assert.equal(matched.get(slotTimeKey("10:30:00", "13:30:00")).minimumOrders, 2);
+    assert.equal(matched.get(slotTimeKey("22:00:00", "00:00:00")).minimumMinutes, 60);
+    const night = oneToOne.rules.find((rule) => rule.name === "夜宵2");
+    await assert.rejects(query("insert into slot_attendance_standards(name,rules) values ('重复时段',$1)",
+      [JSON.stringify([night, { ...night, endTime: "00:00" }])]), /check constraint/);
+    await query("update slot_attendance_standards set name='已更名' where id=$1", [standardId]);
+    await query("delete from slot_attendance_standards where id=$1", [standardId]);
+  } finally { await db.exec("reset role"); }
+
+  await db.exec(sqlFile("slot_attendance_standards_migration.sql"));
+  assert.equal((await query("select id from slot_attendance_standards where id=$1 or name like '一对一%'", [standardId])).length, 0);
+
+  await db.exec("set role anon");
+  try {
+    const [{ slot_attendance_standard: published }] = await query("select slot_attendance_standard from schedule_weeks where id=$1", [week]);
+    assert.deepEqual(published, snapshot);
+    await assert.rejects(query("select * from slot_attendance_standards"), /permission denied/);
+    await assert.rejects(rpc("save_week_slot_attendance_standard", [week, null]), /permission denied/);
+    await assert.rejects(rpc("import_xls_week_with_attendance", [week, {}, "example.xlsx", "example.xlsx"]), /permission denied/);
+  } finally { await db.exec("reset role"); }
+
+  assert.equal(await rpc("save_week_slot_attendance_standard", [week, null]), null);
+  assert.deepEqual(await query("select name,show_feedback_entry,slot_attendance_standard from schedule_weeks where id=$1", [week]),
+    [{ name: "联合保存", show_feedback_entry: true, slot_attendance_standard: null }]);
 });
 
 test("anonymous contract-end form submission stays available while result reads and edits are denied", async () => {

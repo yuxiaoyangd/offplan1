@@ -1,3 +1,18 @@
+export type SlotAttendanceRule = {
+  name: string;
+  startTime: string;
+  endTime: string;
+  minimumMinutes: number;
+  minimumOrders: number;
+};
+
+export type SlotAttendanceSnapshot = {
+  name: string;
+  rules: SlotAttendanceRule[];
+};
+
+export type SlotAttendanceStandardRow = SlotAttendanceSnapshot & { id: string };
+
 export type ScheduleWeekRow = {
   id: string;
   name: string;
@@ -7,6 +22,7 @@ export type ScheduleWeekRow = {
   show_feedback_entry: boolean;
   required_slots: number;
   default_slot_ids: string[] | null;
+  slot_attendance_standard?: SlotAttendanceSnapshot | null;
   created_at?: string;
   updated_at?: string;
 };
