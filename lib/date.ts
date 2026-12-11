@@ -14,7 +14,7 @@ export function getWeekStart(input = new Date()) {
 }
 
 export function formatDateKey(date: Date) {
-  const year = date.getFullYear();
+  const year = String(date.getFullYear()).padStart(4, "0");
   const month = pad2(date.getMonth() + 1);
   const day = pad2(date.getDate());
   return `${year}-${month}-${day}`;
@@ -22,6 +22,12 @@ export function formatDateKey(date: Date) {
 
 export function parseDateKey(dateString: string) {
   return new Date(`${dateString}T00:00:00`);
+}
+
+export function isValidDateKey(dateString: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+    && !dateString.startsWith("0000-")
+    && formatDateKey(parseDateKey(dateString)) === dateString;
 }
 
 export function formatMonthDay(dateString: string) {

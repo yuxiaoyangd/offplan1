@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
-import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey } from "@/lib/date";
+import { buildDaysFromRange, formatWeekRange, getWeekStart, formatDateKey, isValidDateKey } from "@/lib/date";
 import { supabase } from "@/lib/admin-supabase";
 import { buildSlotSelection } from "@/lib/slot-rules";
 import ImportWeekDialog from "./ImportWeekDialog";
+import ScheduleDatePicker from "./ScheduleDatePicker";
 import MobileScheduleAdmin, { MobileScheduleLoading, useMobileAdmin } from "./MobileScheduleAdmin";
 import mobileStyles from "./MobileScheduleAdmin.module.css";
 import type {
@@ -25,12 +26,6 @@ const SCHEDULE_PAGE_SIZE = 1000;
 
 function getTodayKey() {
   return formatDateKey(new Date());
-}
-
-function getNextWeekStartKey() {
-  const nextMonday = getWeekStart();
-  nextMonday.setDate(nextMonday.getDate() + 7);
-  return formatDateKey(nextMonday);
 }
 
 type BulkActionType = "apply-default" | "apply-slot" | "set-rest" | "clear-rest" | "clear-schedules";
@@ -1202,15 +1197,21 @@ function DesktopAdmin() {
   }
 
   async function handleCreateWeek() {
-    if (!newWeekName.trim() || !newWeekStart || !newWeekEnd) {
+    const startDate = newWeekStart.trim();
+    const endDate = newWeekEnd.trim();
+    if (!newWeekName.trim() || !startDate || !endDate) {
       setMessage("请填写完整的名称和日期");
       return;
     }
-    if (newWeekStart < getNextWeekStartKey()) {
-      setMessage("排班周开始日期最早可选下周一");
+    if (!isValidDateKey(startDate)) {
+      setMessage("请输入有效的开始日期，格式为 YYYY-MM-DD");
       return;
     }
-    if (newWeekEnd < newWeekStart) {
+    if (!isValidDateKey(endDate)) {
+      setMessage("请输入有效的结束日期，格式为 YYYY-MM-DD");
+      return;
+    }
+    if (endDate < startDate) {
       setMessage("结束日期不能早于开始日期");
       return;
     }
@@ -1218,8 +1219,8 @@ function DesktopAdmin() {
     setMessage(null);
     const { data, error } = await supabase.from("schedule_weeks").insert({
       name: newWeekName.trim(),
-      start_date: newWeekStart,
-      end_date: newWeekEnd,
+      start_date: startDate,
+      end_date: endDate,
       is_active: true,
       show_feedback_entry: newShowFeedbackEntry,
       required_slots: 1,
@@ -1230,7 +1231,8 @@ function DesktopAdmin() {
       return;
     }
     if (data) {
-      if (data.start_date >= getTodayKey()) {
+      const isHistorical = data.start_date < getTodayKey();
+      if (!isHistorical) {
         setWeeks((cur) => [data, ...cur]);
       }
       setShowCreateModal(false);
@@ -1238,7 +1240,7 @@ function DesktopAdmin() {
       setNewWeekStart("");
       setNewWeekEnd("");
       setNewShowFeedbackEntry(false);
-      setMessage("排休周已创建，点击编辑配置进行详细设置");
+      setMessage(isHistorical ? "排班周已创建，可在历史排班中查看" : "排休周已创建，点击编辑配置进行详细设置");
     }
   }
 
@@ -1970,23 +1972,17 @@ function DesktopAdmin() {
               />
             </div>
             <div className="input-group">
-              <label>开始日期</label>
-              <input
-                className="clean-input"
-                type="date"
-                value={newWeekStart}
-                min={getNextWeekStartKey()}
-                onChange={(e) => setNewWeekStart(e.target.value)}
-              />
+              <label htmlFor="create-week-start">开始日期</label>
+              <ScheduleDatePicker id="create-week-start" label="开始日期" value={newWeekStart} onChange={setNewWeekStart} />
             </div>
             <div className="input-group">
-              <label>结束日期</label>
-              <input
-                className="clean-input"
-                type="date"
+              <label htmlFor="create-week-end">结束日期</label>
+              <ScheduleDatePicker
+                id="create-week-end"
+                label="结束日期"
                 value={newWeekEnd}
-                min={newWeekStart || getNextWeekStartKey()}
-                onChange={(e) => setNewWeekEnd(e.target.value)}
+                minDate={newWeekStart.trim()}
+                onChange={setNewWeekEnd}
               />
             </div>
             <label className="switch-label week-feedback-setting" title="开启后，骑手提交排休成功后可以看到“骑手投诉或建议”入口">
