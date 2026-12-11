@@ -27,6 +27,12 @@ function getTodayKey() {
   return formatDateKey(new Date());
 }
 
+function getNextWeekStartKey() {
+  const nextMonday = getWeekStart();
+  nextMonday.setDate(nextMonday.getDate() + 7);
+  return formatDateKey(nextMonday);
+}
+
 type BulkActionType = "apply-default" | "apply-slot" | "set-rest" | "clear-rest" | "clear-schedules";
 type QuickFilterKey = "random" | "unselected" | "noRest" | "incomplete";
 type RiderStatus = {
@@ -1200,8 +1206,8 @@ function DesktopAdmin() {
       setMessage("请填写完整的名称和日期");
       return;
     }
-    if (newWeekStart < getTodayKey()) {
-      setMessage("排班周开始日期不能早于今天");
+    if (newWeekStart < getNextWeekStartKey()) {
+      setMessage("排班周开始日期最早可选下周一");
       return;
     }
     if (newWeekEnd < newWeekStart) {
@@ -1969,7 +1975,7 @@ function DesktopAdmin() {
                 className="clean-input"
                 type="date"
                 value={newWeekStart}
-                min={getTodayKey()}
+                min={getNextWeekStartKey()}
                 onChange={(e) => setNewWeekStart(e.target.value)}
               />
             </div>
@@ -1979,7 +1985,7 @@ function DesktopAdmin() {
                 className="clean-input"
                 type="date"
                 value={newWeekEnd}
-                min={newWeekStart || getTodayKey()}
+                min={newWeekStart || getNextWeekStartKey()}
                 onChange={(e) => setNewWeekEnd(e.target.value)}
               />
             </div>
