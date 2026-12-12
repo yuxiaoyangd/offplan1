@@ -46,7 +46,7 @@ function AttendanceNotice() {
 }
 
 function ScheduleConfirmation({ mode, restDate, slots, showAttendanceNotice, submitting, onCancel, onConfirm }: {
-  mode: "random" | "specified";
+  mode: "random" | "specified" | "work_only";
   restDate: string | null;
   slots: TimeSlotRow[];
   showAttendanceNotice: boolean;
@@ -66,12 +66,12 @@ function ScheduleConfirmation({ mode, restDate, slots, showAttendanceNotice, sub
     <dialog className="confirm-card employee-confirm-card" ref={dialogRef} aria-labelledby="employee-confirm-title"
       onCancel={(event) => { event.preventDefault(); if (!submitting) onCancel(); }}>
       <header className="employee-confirm-header">
-        <h3 id="employee-confirm-title">{mode === "random" ? "确认选择随机排休？" : "确认提交排班？"}</h3>
+        <h3 id="employee-confirm-title">{mode === "work_only" ? "是否仅提交出勤时段，将不安排排休？" : mode === "random" ? "确认选择随机排休？" : "确认提交排班？"}</h3>
       </header>
       <div className="employee-confirm-body" tabIndex={0}>
         <div className="employee-confirm-rest">
           <span>休息日期</span>
-          <strong>{mode === "random" ? "由管理员安排" : restDate ?? "已选择"}</strong>
+          <strong>{mode === "random" ? "由管理员安排" : mode === "work_only" ? "不安排排休" : restDate ?? "已选择"}</strong>
         </div>
         <h4>{slots.length > 0 ? "出勤时段" : "无出勤时段"}</h4>
         {showAttendanceNotice && <AttendanceNotice />}
@@ -120,12 +120,13 @@ function SubmittedSlotList({ slotIds, slotMap, rules }: {
   );
 }
 
-function SubmittedScheduleSummary({ days, uniformSlotIds, slotMap, rules, showAttendanceNotice }: {
+function SubmittedScheduleSummary({ days, uniformSlotIds, slotMap, rules, showAttendanceNotice, workOnly }: {
   days: SubmittedDay[];
   uniformSlotIds: string[] | null;
   slotMap: Record<string, TimeSlotRow>;
   rules: ReadonlyMap<string, SlotAttendanceRule>;
   showAttendanceNotice: boolean;
+  workOnly: boolean;
 }) {
   const restDays = days.filter((day) => day.rest);
   const hasWorkSlots = days.some((day) => !day.rest && day.slotIds.length > 0);
@@ -134,7 +135,7 @@ function SubmittedScheduleSummary({ days, uniformSlotIds, slotMap, rules, showAt
     <div className="submitted-schedule-details">
       <div className="submitted-rest-day">
         <span>休息日期</span>
-        <strong>{restDays.length > 0 ? restDays.map((day) => day.label).join("、") : "待管理员安排"}</strong>
+        <strong>{restDays.length > 0 ? restDays.map((day) => day.label).join("、") : workOnly ? "不安排排休" : "待管理员安排"}</strong>
       </div>
       <section className="submitted-attendance" aria-label="出勤时段">
         <h3>出勤时段</h3>
@@ -244,7 +245,7 @@ export default function WeekSchedulePage() {
   const [message, setMessage] = useState<string | null>(null);
   const [showNameGate, setShowNameGate] = useState(false);
   const [draftMode, setDraftMode] = useState<"random" | "specified" | null>(null);
-  const [confirmationMode, setConfirmationMode] = useState<"random" | "specified" | null>(null);
+  const [confirmationMode, setConfirmationMode] = useState<"random" | "specified" | "work_only" | null>(null);
   const [selectedRestDate, setSelectedRestDate] = useState("");
   const [uniformSlotIds, setUniformSlotIds] = useState<string[]>([]);
   const [schedulesLoaded, setSchedulesLoaded] = useState(false);
@@ -717,38 +718,35 @@ export default function WeekSchedulePage() {
   async function submitSpecifiedSchedule() {
     if (!week || !rider) return;
     if (!validateSlotSelection()) { setConfirmationMode(null); return; }
-    if (!selectedRestDate) {
-      setConfirmationMode(null);
-      setMessage("请选择一天排休");
-      return;
-    }
-
-    setSubmittingKey("specified");
+    const workOnly = confirmationMode === "work_only";
+    setSubmittingKey(confirmationMode);
     const { data, error } = await supabase.rpc("submit_specified_schedule", {
       p_rider_id: rider.rider_id,
       p_week_id: week.id,
-      p_rest_date: selectedRestDate,
+      p_rest_date: workOnly ? null : selectedRestDate,
       p_slot_ids: uniformSlotIds,
     });
     setSubmittingKey(null);
     setConfirmationMode(null);
     const result = data as RpcResult | null;
+    if (result?.message === "该日期排休名额已满" && !workOnly) {
+      setSelectedRestDate("");
+      setConfirmationMode("work_only");
+      setMessage("排休名额已满，可仅提交出勤时段");
+      return;
+    }
     if (error || result?.success === false) {
       setMessage(error?.message ?? result?.message ?? "提交失败");
       if (result?.fullSlotId) void refreshSlotCounts();
       return;
     }
     await refreshRiderSchedules();
-    setMessage("排班已提交");
+    setMessage(workOnly ? "出勤时段已提交" : "排班已提交");
   }
 
   function requestSpecifiedConfirmation() {
     if (!validateSlotSelection()) return;
-    if (!selectedRestDate) {
-      setMessage("请选择一天排休");
-      return;
-    }
-    setConfirmationMode("specified");
+    setConfirmationMode(selectedRestDate ? "specified" : "work_only");
   }
 
   if (weekLoading) {
@@ -869,7 +867,8 @@ export default function WeekSchedulePage() {
               <span className="result-mark">{mode ? "已提交" : "已排班"}</span>
             </header>
             <SubmittedScheduleSummary days={submittedDays} uniformSlotIds={uniformSubmittedSlotIds}
-              slotMap={slotMap} rules={attendanceRules} showAttendanceNotice={showAttendanceNotice} />
+              slotMap={slotMap} rules={attendanceRules} showAttendanceNotice={showAttendanceNotice}
+              workOnly={mode === "work_only"} />
           </section>
           {week.show_feedback_entry ? <Link className="employee-feedback-link" href="/feedback">
             <svg className="employee-feedback-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -972,7 +971,7 @@ export default function WeekSchedulePage() {
           <div className="fixed-submit-summary">
             <strong>已选 {uniformSlotIds.length}/{requiredSlots} 个时段</strong>
             {activeDraftMode === "specified" && (
-              <span>{selectedRestLabel ? `排休 ${selectedRestLabel}` : "待选排休日"}</span>
+              <span>{selectedRestLabel ? `排休 ${selectedRestLabel}` : "未选排休日"}</span>
             )}
           </div>
           <button className="btn-primary submit-preference" type="button"

@@ -97,7 +97,7 @@ create table public.riders (
   team_id uuid not null,
   name text not null check (char_length(trim(name)) between 1 and 20),
   rider_type text not null default '',
-  rest_preference_mode text check (rest_preference_mode in ('random', 'specified')),
+  rest_preference_mode text check (rest_preference_mode in ('random', 'specified', 'work_only')),
   preference_submitted_at timestamptz,
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
@@ -1305,6 +1305,7 @@ begin
     from public.riders r
     where r.week_id = p_week_id
       and r.is_active
+      and r.rest_preference_mode is distinct from 'work_only'
       and not exists (
         select 1
         from public.rider_schedules rs
@@ -1746,8 +1747,8 @@ begin
     return jsonb_build_object('success', false, 'message', '骑手不在当前排班周');
   end if;
 
-  if v_mode = 'specified' then
-    return jsonb_build_object('success', false, 'message', '已提交指定排休，不能改为随机排休');
+  if v_mode in ('specified', 'work_only') then
+    return jsonb_build_object('success', false, 'message', '已提交排班，不能改为随机排休');
   end if;
 
   if v_mode = 'random' then
@@ -1845,7 +1846,7 @@ begin
     return jsonb_build_object('success', false, 'message', '已选择随机排休，不能指定排休');
   end if;
 
-  if p_rest_date < v_week_start or p_rest_date > v_week_end then
+  if p_rest_date is not null and (p_rest_date < v_week_start or p_rest_date > v_week_end) then
     return jsonb_build_object('success', false, 'message', '排休日期不在当前排班周');
   end if;
 
@@ -1877,31 +1878,33 @@ begin
     return jsonb_build_object('success', false, 'message', v_full_slot.name || '名额已满，请重新选择', 'fullSlotId', v_full_slot.id);
   end if;
 
-  select max_slots into v_limit
-  from public.rest_day_limits
-  where week_id = p_week_id and team_id = v_team_id and rest_date = p_rest_date;
+  if p_rest_date is not null then
+    select max_slots into v_limit
+    from public.rest_day_limits
+    where week_id = p_week_id and team_id = v_team_id and rest_date = p_rest_date;
 
-  if v_limit is null then
-    v_limit := public.ensure_default_day_limit(p_week_id, v_team_id, p_rest_date);
-  end if;
+    if v_limit is null then
+      v_limit := public.ensure_default_day_limit(p_week_id, v_team_id, p_rest_date);
+    end if;
 
-  select max_slots into v_limit
-  from public.rest_day_limits
-  where week_id = p_week_id and team_id = v_team_id and rest_date = p_rest_date
-  for update;
+    select max_slots into v_limit
+    from public.rest_day_limits
+    where week_id = p_week_id and team_id = v_team_id and rest_date = p_rest_date
+    for update;
 
-  select count(*) into v_used
-  from public.rider_schedules rs
-  join public.riders r
-    on r.week_id = rs.week_id and r.rider_id = rs.rider_id
-  where rs.week_id = p_week_id
-    and r.team_id = v_team_id
-    and rs.work_date = p_rest_date
-    and rs.slot_id is null
-    and rs.rider_id <> p_rider_id;
+    select count(*) into v_used
+    from public.rider_schedules rs
+    join public.riders r
+      on r.week_id = rs.week_id and r.rider_id = rs.rider_id
+    where rs.week_id = p_week_id
+      and r.team_id = v_team_id
+      and rs.work_date = p_rest_date
+      and rs.slot_id is null
+      and rs.rider_id <> p_rider_id;
 
-  if v_used >= v_limit then
-    return jsonb_build_object('success', false, 'message', '该日期排休名额已满');
+    if v_used >= v_limit then
+      return jsonb_build_object('success', false, 'message', '该日期排休名额已满');
+    end if;
   end if;
 
   delete from public.rider_schedules
@@ -1923,11 +1926,11 @@ begin
   end loop;
 
   update public.riders
-  set rest_preference_mode = 'specified',
+  set rest_preference_mode = case when p_rest_date is null then 'work_only' else 'specified' end,
       preference_submitted_at = now()
   where week_id = p_week_id and rider_id = p_rider_id;
 
-  return jsonb_build_object('success', true, 'mode', 'specified', 'restDate', p_rest_date);
+  return jsonb_build_object('success', true, 'mode', case when p_rest_date is null then 'work_only' else 'specified' end, 'restDate', p_rest_date);
 end;
 $$;
 

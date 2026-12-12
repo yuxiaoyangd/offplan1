@@ -263,7 +263,9 @@ function DesktopAdmin() {
   );
 
   const pendingRestRiderCount = useMemo(
-    () => weekRiders.filter((rider) => rider.is_active && !riderStatusMap[rider.rider_id]?.hasRest).length,
+    () => weekRiders.filter((rider) => rider.is_active
+      && rider.rest_preference_mode !== "work_only"
+      && !riderStatusMap[rider.rider_id]?.hasRest).length,
     [riderStatusMap, weekRiders],
   );
 
@@ -430,7 +432,7 @@ function DesktopAdmin() {
       if (!status.preferenceMode && !status.hasRest) {
         result.unselected.push(rider.rider_id);
       }
-      if (!status.hasRest) {
+      if (!status.hasRest && status.preferenceMode !== "work_only") {
         result.noRest.push(rider.rider_id);
       }
       if (status.missingDays > 0) {
@@ -1766,10 +1768,12 @@ function DesktopAdmin() {
                                     ? status.hasRest ? "随机·已安排" : "随机·待安排"
                                     : status.preferenceMode === "specified"
                                       ? "指定排休"
-                                      : "尚未选择"}
+                                      : status.preferenceMode === "work_only"
+                                        ? "仅提交出勤"
+                                        : "尚未选择"}
                                 </span>
                                 <span className={`rider-status-badge ${status.hasRest ? "has-rest" : "no-rest"}`}>
-                                  {status.hasRest ? "已有排休" : "缺排休"}
+                                  {status.hasRest ? "已有排休" : status.preferenceMode === "work_only" ? "不排休" : "缺排休"}
                                 </span>
                                 <span className="rider-slots">
                                   {status.totalSelected}/{status.totalEntries * (activeWeek?.required_slots ?? 0)} 时段

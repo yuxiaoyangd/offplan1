@@ -208,6 +208,32 @@ test("anonymous riders still submit random and specified schedules after writes 
   assert.deepEqual(rows, [{ rider_id: "random-rider", total: 7, rest: 0 }, { rider_id: "specified-rider", total: 7, rest: 1 }]);
 });
 
+test("attendance-only submission saves seven work days and stays without rest after completion", async () => {
+  await db.exec(sqlFile("work_only_submission_migration.sql"));
+  const [{ id: week }] = await query("insert into schedule_weeks(start_date,end_date) values ('2028-01-03','2028-01-09') returning id");
+  const [{ id: team }] = await query("select id from schedule_teams where week_id=$1", [week]);
+  const [{ id: slot }] = await query("insert into time_slots(week_id,name,start_time,end_time) values ($1,'午高峰','10:00','12:00') returning id", [week]);
+  await query("update schedule_weeks set default_slot_ids=array[$2]::uuid[] where id=$1", [week, slot]);
+  await query("insert into riders(rider_id,week_id,team_id,name) values ('work-only',$1,$2,'仅出勤'),('with-rest',$1,$2,'正常排休')", [week, team]);
+  await query("insert into rest_day_limits(week_id,team_id,rest_date,max_slots) values ($1,$2,'2028-01-03',0)", [week, team]);
+
+  await db.exec("set role anon");
+  try {
+    assert.equal((await rpc("submit_specified_schedule", ["with-rest", week, "2028-01-03", [slot]])).success, false);
+    assert.deepEqual(await rpc("submit_specified_schedule", ["work-only", week, null, [slot]]),
+      { success: true, mode: "work_only", restDate: null });
+    assert.equal((await rpc("submit_specified_schedule", ["with-rest", week, "2028-01-04", [slot]])).success, true);
+  } finally { await db.exec("reset role"); }
+
+  const before = await query("select count(*)::int as total, count(*) filter(where slot_id is null)::int as rest from rider_schedules where week_id=$1 and rider_id='work-only'", [week]);
+  assert.deepEqual(before, [{ total: 7, rest: 0 }]);
+  assert.deepEqual(await query("select rest_preference_mode from riders where week_id=$1 and rider_id='work-only'", [week]),
+    [{ rest_preference_mode: "work_only" }]);
+  assert.equal((await rpc("complete_week_schedules", [week])).success, true);
+  const after = await query("select count(*)::int as total, count(*) filter(where slot_id is null)::int as rest from rider_schedules where week_id=$1 and rider_id='work-only'", [week]);
+  assert.deepEqual(after, [{ total: 7, rest: 0 }]);
+});
+
 test("weekly slot limits count each rider once across both submission modes and reopen after clearing", async () => {
   const [{ id: week }] = await query("insert into schedule_weeks(start_date,end_date) values ('2027-01-11','2027-01-17') returning id");
   const [{ id: team }] = await query("select id from schedule_teams where week_id=$1", [week]);

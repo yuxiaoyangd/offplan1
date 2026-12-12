@@ -55,7 +55,7 @@ export type RiderRow = {
   name: string;
   rider_type: string;
   is_active: boolean;
-  rest_preference_mode: "random" | "specified" | null;
+  rest_preference_mode: "random" | "specified" | "work_only" | null;
   preference_submitted_at: string | null;
 };
 
