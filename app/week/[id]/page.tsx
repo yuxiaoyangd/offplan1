@@ -7,6 +7,7 @@ import { buildDaysFromRange, formatWeekRange } from "@/lib/date";
 import { supabase } from "@/lib/supabase";
 import { indexSlotAttendanceRules, slotTimeKey } from "@/lib/slot-attendance";
 import { buildSlotSelection } from "@/lib/slot-rules";
+import { compareSlotsByStartTime } from "@/lib/slot-order";
 import type { RiderRow, RiderScheduleRow, ScheduleWeekRow, SlotAttendanceRule, TimeSlotRow } from "@/lib/types";
 
 const STORAGE_KEY = "offplan.employeeInfo";
@@ -253,7 +254,7 @@ export default function WeekSchedulePage() {
   const previousPreferenceMode = useRef<RiderRow["rest_preference_mode"]>(null);
 
   const selectableSlots = useMemo(
-    () => allSlots.filter((slot) => slot.is_selectable && slot.is_active).sort((a, b) => a.sort_order - b.sort_order),
+    () => allSlots.filter((slot) => slot.is_selectable && slot.is_active).sort(compareSlotsByStartTime),
     [allSlots],
   );
   const attendanceRules = useMemo(
@@ -294,7 +295,7 @@ export default function WeekSchedulePage() {
     const slotIds = [...new Set(daySchedules
       .filter((entry) => entry.slot_id !== null && entry.is_selected === true)
       .map((entry) => entry.slot_id!))]
-      .sort((a, b) => (slotMap[a]?.sort_order ?? 0) - (slotMap[b]?.sort_order ?? 0));
+      .sort((a, b) => compareSlotsByStartTime(slotMap[a], slotMap[b]));
     return {
       key: day.key,
       label: `${day.weekdayLabel} · ${day.shortDate}`,
